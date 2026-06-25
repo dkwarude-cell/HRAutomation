@@ -1,0 +1,354 @@
+import asyncio
+import time
+from uuid import UUID
+
+from sqlalchemy import select, text, func
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.base_agent import BaseAgent
+from app.models.candidate import Candidate
+from app.models.evaluation import Evaluation
+from app.models.evaluator_feedback import EvaluatorFeedback
+from app.models.job_role import JobRole
+from app.models.agent_log import AgentLog
+from app.services.llm_service import llm_service
+from app.services.redis_service import redis_service
+
+DEFAULT_WEIGHTS = {
+    "technical": 0.35,
+    "experience": 0.25,
+    "culture": 0.20,
+    "assessment": 0.15,
+    "availability": 0.05,
+}
+
+
+class FeedbackLoop:
+    """Inner class for processing rejection feedback and recalibrating weights."""
+
+    async def process_rejection(self, evaluation_id: str, reason: str, db: AsyncSession) -> dict:
+        """Persist a rejection signal as EvaluatorFeedback."""
+        eval_res = await db.execute(
+            select(Evaluation).where(Evaluation.id == UUID(evaluation_id))
+        )
+        evaluation = eval_res.scalar_one_or_none()
+        if not evaluation:
+            return {"error": "Evaluation not found"}
+
+        # Map reason to a primary affected dimension
+        reason_map = {
+            "skills_mismatch": "technical",
+            "not_enough_experience": "experience",
+            "overqualified": "experience",
+            "culture_mismatch": "culture",
+            "low_assessment": "assessment",
+            "unavailable": "availability",
+        }
+        dimension = reason_map.get(reason, "technical")
+
+        feedback = EvaluatorFeedback(
+            evaluation_id=evaluation.id,
+            job_role_id=evaluation.job_role_id,
+            candidate_id=evaluation.candidate_id,
+            feedback_type="rejection",
+            reason=reason,
+            predicted_score=float(evaluation.overall_score or 0),
+            dimension_scores={"flagged_dimension": dimension, "adjustment": -0.05},
+        )
+        db.add(feedback)
+        evaluation.status = "rejected"
+        await db.flush()
+
+        # Recalibrate if we have enough feedback
+        feedback_count = await db.scalar(
+            select(func.count(EvaluatorFeedback.id)).where(
+                EvaluatorFeedback.job_role_id == evaluation.job_role_id
+            )
+        )
+        if (feedback_count or 0) >= 10:
+            await self.recalibrate_weights(str(evaluation.job_role_id), db, redis_service)
+
+        return {"evaluation_id": evaluation_id, "feedback_recorded": True}
+
+    async def recalibrate_weights(self, job_role_id: str, db: AsyncSession, redis) -> dict:
+        """Recompute per-dimension weights based on rejection feedback frequency."""
+        result = await db.execute(
+            select(EvaluatorFeedback).where(
+                EvaluatorFeedback.job_role_id == UUID(job_role_id),
+                EvaluatorFeedback.feedback_type == "rejection",
+            )
+        )
+        feedbacks = result.scalars().all()
+        dimension_counts: dict[str, int] = {}
+        for fb in feedbacks:
+            dim = (fb.dimension_scores or {}).get("flagged_dimension", "technical")
+            dimension_counts[dim] = dimension_counts.get(dim, 0) + 1
+        if not dimension_counts:
+            return {"weights": DEFAULT_WEIGHTS, "changed": False}
+
+        total = sum(dimension_counts.values())
+        weights = dict(DEFAULT_WEIGHTS)
+        for dim, count in dimension_counts.items():
+            penalty = (count / total) * 0.10
+            weights[dim] = max(0.05, weights.get(dim, 0.2) - penalty)
+
+        # Re-normalize so weights sum to 1.0
+        s = sum(weights.values())
+        weights = {k: v / s for k, v in weights.items()}
+
+        import json
+        key = f"aria:evaluator:weights:{job_role_id}"
+        try:
+            await redis.set(key, json.dumps(weights), ex=86400 * 7)
+        except Exception:
+            pass
+
+        return {"weights": weights, "changed": True}
+
+
+class EvaluatorAgent(BaseAgent):
+    name = "Evaluator"
+
+    def __init__(self):
+        super().__init__()
+        self.feedback_loop = FeedbackLoop()
+
+    async def _load_weights(self, job_role_id: str) -> dict:
+        import json
+        key = f"aria:evaluator:weights:{job_role_id}"
+        try:
+            raw = await redis_service.get(key)
+            if raw:
+                return json.loads(raw)
+        except Exception:
+            pass
+        return dict(DEFAULT_WEIGHTS)
+
+    async def run(self, job_role_id: str, db: AsyncSession) -> dict:
+        start_time = time.time()
+        queue_key = f"aria:evaluate:{job_role_id}"
+
+        job_result = await db.execute(
+            select(JobRole).where(JobRole.id == UUID(job_role_id))
+        )
+        job_role = job_result.scalar_one_or_none()
+        if not job_role:
+            return {"error": f"JobRole {job_role_id} not found"}
+
+        weights = await self._load_weights(job_role_id)
+
+        candidate_ids = await redis_service.pop_from_queue(queue_key, 100)
+        if not candidate_ids:
+            all_result = await db.execute(select(Candidate.id).limit(50))
+            candidate_ids = [str(row.id) for row in all_result.fetchall()]
+
+        evaluated = 0
+        shortlisted = 0
+        errors = 0
+
+        batch_size = 10
+        batches = [candidate_ids[i:i + batch_size] for i in range(0, len(candidate_ids), batch_size)]
+
+        for batch_idx, batch in enumerate(batches):
+            tasks = [
+                self._evaluate_candidate(str(cid), job_role, weights, db)
+                for cid in batch
+            ]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    errors += 1
+                elif result:
+                    evaluated += 1
+                    if result.get("shortlisted"):
+                        shortlisted += 1
+
+            if batch_idx < len(batches) - 1:
+                await asyncio.sleep(0.5)
+
+        duration_ms = int((time.time() - start_time) * 1000)
+        log_entry = AgentLog(
+            agent_name=self.name,
+            action="batch_evaluate",
+            status="success",
+            job_role_id=UUID(job_role_id),
+            message=f"Evaluated {evaluated} candidates, {shortlisted} shortlisted for '{job_role.title}'",
+            details={
+                "evaluated": evaluated,
+                "shortlisted": shortlisted,
+                "errors": errors,
+            },
+            duration_ms=duration_ms,
+        )
+        db.add(log_entry)
+        await db.flush()
+
+        return {"evaluated": evaluated, "shortlisted": shortlisted, "errors": errors}
+
+    async def _call_llm(self, system_prompt: str, user_prompt: str) -> dict:
+        raw = await llm_service.chat_completion(
+            model="openai/gpt-4o-mini",
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            response_format="json_object",
+            temperature=0.2,
+        )
+        parsed = llm_service.parse_json_response(raw)
+        if not parsed:
+            raise ValueError("Empty LLM response")
+        return parsed
+
+    async def fallback(self, candidate, job_role, *args, **kwargs) -> dict:
+        """Deterministic scoring when LLM is unavailable."""
+        candidate_skills = candidate.skills or []
+        required_skills = job_role.required_skills or []
+        skill_overlap = len(set(candidate_skills) & set(required_skills))
+        skill_overlap_pct = (skill_overlap / max(len(required_skills), 1)) * 100
+
+        technical = min(100.0, candidate.assessment_score * 0.8 + skill_overlap_pct * 0.2)
+        exp_ratio = min(1.0, candidate.years_experience / max(job_role.max_experience, 1))
+        experience = min(100.0, 50.0 + exp_ratio * 50.0)
+        culture = 70.0
+        assessment = float(candidate.assessment_score)
+        availability = float(candidate.activity_score)
+        return {
+            "technical_score": technical,
+            "experience_score": experience,
+            "culture_score": culture,
+            "assessment_score": assessment,
+            "availability_score": availability,
+            "summary": f"Deterministic evaluation: {skill_overlap} of {len(required_skills)} required skills matched.",
+            "recommendation": "Review manually for culture fit assessment.",
+        }
+
+    async def _evaluate_candidate(self, candidate_id: str, job_role: JobRole, weights: dict, db: AsyncSession) -> dict:
+        candidate_result = await db.execute(
+            select(Candidate).where(Candidate.id == UUID(candidate_id))
+        )
+        candidate = candidate_result.scalar_one_or_none()
+        if not candidate:
+            return {}
+
+        similarity_score = 0.5
+        if candidate.embedding is not None and job_role.embedding is not None:
+            try:
+                c_emb = "[" + ",".join(str(x) for x in candidate.embedding) + "]"
+                j_emb = "[" + ",".join(str(x) for x in job_role.embedding) + "]"
+                sim_result = await db.execute(
+                    text("SELECT 1-(CAST(:c AS vector)<=>CAST(:j AS vector)) AS sim"),
+                    {"c": c_emb, "j": j_emb}
+                )
+                row = sim_result.fetchone()
+                if row:
+                    similarity_score = max(0.0, min(1.0, float(row.sim)))
+            except Exception:
+                pass
+
+        candidate_skills = candidate.skills or []
+        required_skills = job_role.required_skills or []
+        skill_overlap = len(set(candidate_skills) & set(required_skills))
+        skill_overlap_pct = (skill_overlap / max(len(required_skills), 1)) * 100
+
+        system_prompt = (
+            "You are an expert technical recruiter AI. Evaluate the candidate for the job role. "
+            "Return JSON with keys: technical_score (0-100), experience_score (0-100), "
+            "culture_score (0-100), assessment_score (0-100), availability_score (0-100), "
+            "summary (string), recommendation (string)."
+        )
+        user_prompt = f"""
+Job Role: {job_role.title}
+Department: {job_role.department or 'N/A'}
+Required Skills: {', '.join(required_skills)}
+Experience Required: {job_role.min_experience}-{job_role.max_experience} years
+Description: {job_role.description or 'N/A'}
+
+Candidate: {candidate.full_name}
+Current Role: {candidate.current_role or 'N/A'}
+Current Company: {candidate.current_company or 'N/A'}
+Years Experience: {candidate.years_experience}
+Skills: {', '.join(candidate_skills)}
+Bio: {candidate.bio or 'N/A'}
+Assessment Score: {candidate.assessment_score}
+Skill Overlap: {skill_overlap_pct:.1f}%
+
+Evaluate this candidate for the role. Be realistic and detailed.
+"""
+        try:
+            llm_result = await self.with_retry(self._call_llm, system_prompt, user_prompt)
+        except Exception:
+            llm_result = await self.fallback(candidate, job_role)
+
+        if not isinstance(llm_result, dict):
+            llm_result = await self.fallback(candidate, job_role)
+
+        technical = float(llm_result.get("technical_score", 70))
+        experience = float(llm_result.get("experience_score", 70))
+        culture = float(llm_result.get("culture_score", 70))
+        assessment = float(llm_result.get("assessment_score", candidate.assessment_score))
+        availability = float(llm_result.get("availability_score", 80))
+        summary = llm_result.get("summary", "")
+        recommendation = llm_result.get("recommendation", "")
+
+        llm_weighted = (
+            technical * weights.get("technical", DEFAULT_WEIGHTS["technical"])
+            + experience * weights.get("experience", DEFAULT_WEIGHTS["experience"])
+            + culture * weights.get("culture", DEFAULT_WEIGHTS["culture"])
+            + assessment * weights.get("assessment", DEFAULT_WEIGHTS["assessment"])
+            + availability * weights.get("availability", DEFAULT_WEIGHTS["availability"])
+        )
+        overall_score = llm_weighted * 0.85 + similarity_score * 100 * 0.15
+
+        existing_result = await db.execute(
+            select(Evaluation).where(
+                Evaluation.candidate_id == UUID(candidate_id),
+                Evaluation.job_role_id == job_role.id,
+            )
+        )
+        existing = existing_result.scalar_one_or_none()
+
+        is_shortlisted = overall_score >= 75
+
+        breakdown = {
+            "technical": technical,
+            "experience": experience,
+            "culture": culture,
+            "assessment": assessment,
+            "availability": availability,
+            "similarity": similarity_score * 100,
+        }
+
+        if existing:
+            existing.overall_score = overall_score
+            existing.technical_score = technical
+            existing.experience_score = experience
+            existing.culture_score = culture
+            existing.assessment_score = assessment
+            existing.availability_score = availability
+            existing.similarity_score = similarity_score
+            existing.llm_summary = summary
+            existing.llm_recommendation = recommendation
+            existing.dimension_breakdown = breakdown
+            if is_shortlisted and existing.status == "pending":
+                existing.status = "shortlisted"
+        else:
+            evaluation = Evaluation(
+                candidate_id=UUID(candidate_id),
+                job_role_id=job_role.id,
+                overall_score=overall_score,
+                technical_score=technical,
+                experience_score=experience,
+                culture_score=culture,
+                assessment_score=assessment,
+                availability_score=availability,
+                similarity_score=similarity_score,
+                llm_summary=summary,
+                llm_recommendation=recommendation,
+                status="shortlisted" if is_shortlisted else "pending",
+                dimension_breakdown=breakdown,
+            )
+            db.add(evaluation)
+
+        await db.flush()
+        return {"candidate_id": candidate_id, "overall_score": overall_score, "shortlisted": is_shortlisted}

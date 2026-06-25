@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>ARIA Hiring Report</title>
+  <style>
+    @page { size: A4; margin: 20mm 18mm; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, 'Helvetica Neue', Arial, sans-serif; font-size: 11px; color: #1f2937; background: white; line-height: 1.5; }
+    .report-header { display: flex; justify-content: space-between; align-items: flex-start; padding: 0 0 20px; border-bottom: 3px solid #7C3AED; margin-bottom: 24px; }
+    .logo-section h1 { font-size: 22px; font-weight: 800; color: #7C3AED; letter-spacing: -0.5px; }
+    .logo-section .subtitle { font-size: 10px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.1em; margin-top: 2px; }
+    .report-meta { text-align: right; color: #6b7280; }
+    .report-meta .company { font-size: 14px; font-weight: 700; color: #1f2937; }
+    .report-meta .date { font-size: 10px; margin-top: 4px; }
+    .report-badge { display: inline-block; background: #EDE9FE; color: #7C3AED; padding: 3px 10px; border-radius: 12px; font-size: 10px; font-weight: 700; margin-top: 6px; }
+    .section { margin-bottom: 28px; page-break-inside: avoid; }
+    .section-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #7C3AED; border-bottom: 1px solid #EDE9FE; padding-bottom: 6px; margin-bottom: 12px; }
+    .role-summary { background: #FAFAFF; border: 1px solid #EDE9FE; border-left: 4px solid #7C3AED; border-radius: 6px; padding: 14px 18px; }
+    .role-title { font-size: 18px; font-weight: 800; color: #1f2937; margin-bottom: 6px; }
+    .role-meta { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 10px; }
+    .role-meta-item { font-size: 10px; color: #6b7280; }
+    .role-meta-item strong { color: #1f2937; }
+    .skills-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .skill-badge { background: #EDE9FE; color: #6D28D9; padding: 2px 8px; border-radius: 10px; font-size: 9px; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 10px; }
+    th { background: #F3F4F6; padding: 8px 10px; text-align: left; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #6b7280; border-bottom: 1px solid #E5E7EB; }
+    td { padding: 8px 10px; border-bottom: 1px solid #F3F4F6; color: #374151; vertical-align: top; }
+    .rank-cell { font-weight: 800; color: #7C3AED; font-size: 14px; width: 32px; }
+    .score-badge { display: inline-block; background: #7C3AED; color: white; padding: 3px 10px; border-radius: 12px; font-weight: 800; font-size: 11px; }
+    .score-badge.high { background: #059669; }
+    .score-badge.medium { background: #D97706; }
+    .status-chip { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 9px; font-weight: 700; text-transform: capitalize; }
+    .status-shortlisted { background: #DBEAFE; color: #1D4ED8; }
+    .status-approved { background: #D1FAE5; color: #065F46; }
+    .status-pending { background: #F3F4F6; color: #6B7280; }
+    .funnel-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .funnel-card { background: white; border: 1px solid #E5E7EB; border-radius: 8px; padding: 16px; text-align: center; border-top: 3px solid #7C3AED; }
+    .funnel-count { font-size: 28px; font-weight: 800; color: #7C3AED; }
+    .funnel-label { font-size: 10px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px; }
+    .progress-bar { height: 6px; background: #E5E7EB; border-radius: 3px; overflow: hidden; margin-top: 4px; }
+    .progress-fill { height: 100%; background: #7C3AED; border-radius: 3px; }
+    .report-footer { position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 18mm; background: white; border-top: 1px solid #E5E7EB; display: flex; justify-content: space-between; font-size: 9px; color: #9ca3af; }
+    .footer-brand { font-weight: 700; color: #7C3AED; }
+  </style>
+</head>
+<body>
+
+  <div class="report-header">
+    <div class="logo-section">
+      <h1>ARIA</h1>
+      <div class="subtitle">Autonomous Recruitment Intelligence Agent</div>
+      <div class="report-badge">Hiring Intelligence Report</div>
+    </div>
+    <div class="report-meta">
+      <div class="company">{{ company_name }}</div>
+      <div class="date">Generated on {{ generated_date }}</div>
+      <div class="date">Prepared for: {{ recruiter_name }}</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Role Summary</div>
+    <div class="role-summary">
+      <div class="role-title">{{ job_role.title }}</div>
+      <div class="role-meta">
+        {% if job_role.department %}<div class="role-meta-item"><strong>Department:</strong> {{ job_role.department }}</div>{% endif %}
+        {% if job_role.location %}<div class="role-meta-item"><strong>Location:</strong> {{ job_role.location }}</div>{% endif %}
+        <div class="role-meta-item"><strong>Experience:</strong> {{ job_role.min_experience }}–{{ job_role.max_experience }} years</div>
+        {% if job_role.employment_type %}<div class="role-meta-item"><strong>Type:</strong> {{ job_role.employment_type }}</div>{% endif %}
+        <div class="role-meta-item"><strong>Candidates Evaluated:</strong> {{ total_evaluated }}</div>
+      </div>
+      {% if job_role.description %}<p style="color:#4b5563;font-size:10px;margin-bottom:8px;">{{ job_role.description[:300] }}{% if job_role.description|length > 300 %}...{% endif %}</p>{% endif %}
+      {% if job_role.required_skills %}
+      <div class="skills-list">{% for skill in job_role.required_skills %}<span class="skill-badge">{{ skill }}</span>{% endfor %}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Top Candidate Shortlist</div>
+    <table>
+      <thead><tr><th>#</th><th>Candidate</th><th>Current Company</th><th>Score</th><th>Status</th><th>Recommendation</th></tr></thead>
+      <tbody>
+        {% for candidate in top_candidates %}
+        <tr>
+          <td class="rank-cell">{{ candidate.rank }}</td>
+          <td><strong>{{ candidate.name }}</strong><br><span style="color:#9ca3af;font-size:9px;">{{ candidate.role }}</span></td>
+          <td>{{ candidate.company }}</td>
+          <td><span class="score-badge {% if candidate.score >= 85 %}high{% elif candidate.score >= 70 %}medium{% endif %}">{{ candidate.score }}</span></td>
+          <td><span class="status-chip status-{{ candidate.status }}">{{ candidate.status }}</span></td>
+          <td style="max-width:160px;color:#6b7280;">{{ candidate.recommendation[:80] }}{% if candidate.recommendation|length > 80 %}...{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="text-align:center;color:#9ca3af;padding:20px;">No candidates evaluated yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Hiring Funnel</div>
+    <div class="funnel-grid">
+      {% for stage in funnel %}
+      <div class="funnel-card">
+        <div class="funnel-count">{{ stage.count }}</div>
+        <div class="funnel-label">{{ stage.stage }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Agent Activity Summary</div>
+    <table>
+      <thead><tr><th>Agent</th><th>Total Runs</th><th>Success Rate</th></tr></thead>
+      <tbody>
+        {% for agent in agent_activity %}
+        <tr>
+          <td>{{ agent.agent }}</td>
+          <td>{{ agent.runs }}</td>
+          <td>{{ agent.success_rate }}<div class="progress-bar"><div class="progress-fill" style="width:{{ agent.success_rate }};"></div></div></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" style="text-align:center;color:#9ca3af;padding:16px;">No agent activity recorded.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if predictions %}
+  <div class="section">
+    <div class="section-title">Upcoming Hiring Predictions</div>
+    <table>
+      <thead><tr><th>Role</th><th>Department</th><th>Predicted Month</th><th>Confidence</th></tr></thead>
+      <tbody>
+        {% for pred in predictions %}
+        <tr>
+          <td><strong>{{ pred.role }}</strong></td>
+          <td>{{ pred.department }}</td>
+          <td>{{ pred.month }}</td>
+          <td><span class="score-badge" style="background:#6D28D9;font-size:10px;">{{ pred.confidence }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <div class="report-footer">
+    <span>Generated by <span class="footer-brand">ARIA</span> — Redrob AI Recruitment Intelligence</span>
+    <span>{{ generated_date }} · Confidential</span>
+  </div>
+
+</body>
+</html>

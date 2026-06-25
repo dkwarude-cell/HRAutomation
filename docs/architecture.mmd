@@ -1,0 +1,124 @@
+graph TD
+    %% Users
+    User[Recruiter / Hiring Manager]
+    Candidate[Candidate Portal]
+
+    %% Frontend
+    subgraph Frontend["Frontend (Next.js 14 App Router)"]
+        Dashboard[Dashboard]
+        Discovery[Discovery / Jobs]
+        Outreach[Outreach Manager]
+        Analytics[Analytics]
+        Predictions[Predictions]
+        Team[Team & Settings]
+        WS[WebSocket Live Feed]
+    end
+
+    %% API Gateway
+    subgraph Gateway["Edge / Gateway"]
+        Nginx[Nginx Reverse Proxy<br/>Rate Limit · TLS]
+    end
+
+    %% Backend services
+    subgraph Backend["FastAPI Backend"]
+        AuthAPI[Auth Router<br/>JWT + Refresh + Google OAuth]
+        JobAPI[Jobs Router]
+        CandAPI[Candidates Router]
+        EvalAPI[Evaluations Router]
+        OutAPI[Outreach Router]
+        PredAPI[Predictions Router]
+        TeamAPI[Team Router]
+        SearchAPI[Search Router]
+        AnalyticsAPI[Analytics Router]
+        NotifAPI[Notifications Router]
+        AgentAPI[Agents Router + WebSocket]
+        Health[/health endpoint/]
+    end
+
+    %% Agents
+    subgraph Agents["Agent Layer (APScheduler + on-demand)"]
+        Scout[Scout Agent<br/>indexing + matching]
+        Evaluator[Evaluator Agent<br/>LLM + feedback loop]
+        Engager[Engager Agent<br/>A/B variant outreach]
+        Predictor[Predictor Agent<br/>hiring forecasts]
+        Orchestrator[Orchestrator<br/>pipeline + retries]
+    end
+
+    %% Services
+    subgraph Services["Services / Adapters"]
+        Embed[Embedding Service<br/>sentence-transformers]
+        LLM[LLM Service<br/>OpenRouter]
+        Email[Email Service<br/>SendGrid]
+        Slack[Slack Service]
+        Journey[Journey Service]
+        Digest[Digest Service]
+        PDF[PDF Service]
+        CSV[CSV / Excel Service]
+        FineTune[Fine-tune Collector]
+    end
+
+    %% Data layer
+    subgraph Data["Data Layer"]
+        PG[(PostgreSQL 16<br/>+ pgvector)]
+        Redis[(Redis 7<br/>queues + cache)]
+    end
+
+    %% External
+    subgraph External["External APIs"]
+        OpenRouter[OpenRouter LLM]
+        SendGrid[SendGrid SMTP]
+        Google[Google OAuth]
+        SlackAPI[Slack Webhooks]
+    end
+
+    %% Connections — user flow
+    User -->|HTTPS| Nginx
+    Candidate -->|HTTPS| Nginx
+    Nginx --> Frontend
+    Frontend -->|REST/WS| Nginx
+    Nginx --> Backend
+
+    %% API → Agents
+    JobAPI -->|create_job hook| Orchestrator
+    Orchestrator --> Scout
+    Orchestrator --> Evaluator
+    Orchestrator --> Engager
+    AgentAPI --> Scout
+    AgentAPI --> Evaluator
+    AgentAPI --> Engager
+    AgentAPI --> Predictor
+
+    %% Agents → Services
+    Scout --> Embed
+    Scout --> Redis
+    Evaluator --> LLM
+    Evaluator --> Redis
+    Engager --> LLM
+    Engager --> Email
+    Predictor --> LLM
+
+    %% Services → External
+    LLM --> OpenRouter
+    Email --> SendGrid
+    AuthAPI --> Google
+    Slack --> SlackAPI
+
+    %% Data
+    Backend --> PG
+    Backend --> Redis
+    Agents --> PG
+    Agents --> Redis
+    Journey --> PG
+    FineTune --> PG
+
+    %% WS realtime
+    AgentAPI -.live updates.-> WS
+    WS -.->|UI events| Frontend
+
+    %% Styling
+    classDef agent fill:#7C3AED,stroke:#9F7AEA,color:#fff
+    classDef data fill:#13102E,stroke:#7C3AED,color:#fff
+    classDef ext fill:#1F1B3A,stroke:#A78BFA,color:#E9D5FF
+    class Scout,Evaluator,Engager,Predictor,Orchestrator agent
+    class PG,Redis data
+    class OpenRouter,SendGrid,Google,SlackAPI ext
