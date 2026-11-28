@@ -98,8 +98,8 @@ services:
     command: >-
       "while true; do
          echo '[backup] starting pg_dump';
-         /scripts/backup_db.sh || echo '[backup] failed';
-         sleep 86400;
+         if /scripts/backup_db.sh; then sleep 86400;
+         else echo '[backup] failed; retrying in 5 minutes'; sleep 300; fi;
        done"
     restart: unless-stopped
 
