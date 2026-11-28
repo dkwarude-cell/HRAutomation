@@ -18,6 +18,10 @@ class LLMService:
             "Content-Type": "application/json",
         }
 
+    @property
+    def configured(self) -> bool:
+        return bool((self.api_key or "").strip())
+
     async def chat_completion(
         self,
         model: str,
@@ -26,6 +30,11 @@ class LLMService:
         temperature: float = 0.3,
         max_tokens: int = 2048,
     ) -> str:
+        if not self.configured:
+            # Fail before any network call: prompts contain candidate personal data and
+            # must not be sent to a third party that will only reject them.
+            from app.agents.base_agent import LLMUnavailableError
+            raise LLMUnavailableError("OPENROUTER_API_KEY is not set")
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,

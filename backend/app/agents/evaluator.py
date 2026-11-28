@@ -333,8 +333,12 @@ Skill Overlap: {skill_overlap_pct:.1f}%
 Evaluate this candidate for the role. Be realistic and detailed.
 """
         try:
-            llm_result = await self.with_retry(self._call_llm, system_prompt, user_prompt)
-        except Exception:
+            llm_result = await self.with_retry(
+                self._call_llm, system_prompt, user_prompt,
+                fallback=lambda: self.fallback(candidate, job_role),
+            )
+        except Exception as e:  # e.g. a bug in fallback itself: still score deterministically
+            await self.log_error(f"evaluation for {candidate.id} failed unexpectedly: {e!r}")
             llm_result = await self.fallback(candidate, job_role)
 
         if not isinstance(llm_result, dict):
