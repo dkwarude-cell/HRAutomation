@@ -152,7 +152,10 @@ Top Skills Sought: {skill_summary or 'Python, React, AWS'}
 Generate 3 specific hiring predictions for the next 6 months based on these patterns.
 Each prediction should have a specific role, month, confidence percentage, and reasoning.
 """
-            result = await self.with_retry(self._call_llm, system_prompt, user_prompt)
+            result = await self.with_retry(
+                self._call_llm, system_prompt, user_prompt,
+                fallback=self.fallback,
+            )
             predictions = (result or {}).get("predictions", [])
             if predictions:
                 return predictions[:3]
