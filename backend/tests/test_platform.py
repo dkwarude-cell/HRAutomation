@@ -37,6 +37,6 @@ class TestMigrations:
 
         async with async_engine.connect() as conn:
             version, msg_cols, indexes = await conn.run_sync(facts)
-        assert version == "003"
+        assert version == "004"
         assert "ab_variant" in msg_cols
         assert {"ix_candidates_embedding_ivfflat", "ix_evaluations_candidate_job"} <= indexes
