@@ -86,14 +86,15 @@ async def lifespan(app: FastAPI):
     await init_db()
     struct_logger.info("database_initialized")
 
-    async with AsyncSessionLocal() as db:
-        try:
-            from app.seed import run_if_empty
-            await run_if_empty(db)
-            await db.commit()
-        except Exception as e:
-            logger.error(f"Seeding failed: {e}")
-            await db.rollback()
+    if settings.seed_demo_data:
+        async with AsyncSessionLocal() as db:
+            try:
+                from app.seed import run_if_empty
+                await run_if_empty(db)
+                await db.commit()
+            except Exception as e:
+                logger.error(f"Seeding failed: {e}")
+                await db.rollback()
 
     try:
         from app.services.embedding_service import embedding_service

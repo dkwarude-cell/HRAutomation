@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Search, X, Users, Briefcase, Mail, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { api } from '@/lib/api';
+import api from '@/lib/api';
 
 interface SearchResult {
   candidates: Array<{ id: string; name: string; role?: string; company?: string }>;
@@ -71,8 +71,8 @@ export function GlobalSearch() {
     const fetchResults = async () => {
       setLoading(true);
       try {
-        const data = await api.get<SearchResult>(`/search?q=${encodeURIComponent(debouncedQuery)}`);
-        setResults(data);
+        const res = await api.get<SearchResult>(`/search?q=${encodeURIComponent(debouncedQuery)}`);
+        setResults(res.data);
       } catch {
         setResults(null);
       } finally {
