@@ -16,6 +16,10 @@ class User(Base):
     company = Column(String(255), nullable=True)
     role = Column(String(50), default="recruiter")
     is_active = Column(Boolean, default=True)
+    # Added in migration 002
+    onboarding_completed = Column(Boolean, nullable=True, server_default="false")
+    oauth_provider = Column(String(50), nullable=True)
+    avatar_url = Column(String(500), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

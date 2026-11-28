@@ -32,7 +32,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://aria_user:aria_secret@postgres:5432/aria_db
       REDIS_URL: redis://redis:6379
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
-      JWT_SECRET: ${JWT_SECRET:-aria-super-secret-jwt-key-2026}
+      JWT_SECRET: ${JWT_SECRET:-}   # set in .env; required (32+ chars) when ENVIRONMENT=production
       JWT_EXPIRE_MINUTES: 10080
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-30}
       SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
@@ -48,7 +48,7 @@ services:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
     volumes: ["./backend:/app"]
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --timeout-graceful-shutdown 5
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
       interval: 30s
@@ -98,8 +98,8 @@ services:
     command: >-
       "while true; do
          echo '[backup] starting pg_dump';
-         /scripts/backup_db.sh || echo '[backup] failed';
-         sleep 86400;
+         if /scripts/backup_db.sh; then sleep 86400;
+         else echo '[backup] failed; retrying in 5 minutes'; sleep 300; fi;
        done"
     restart: unless-stopped
 

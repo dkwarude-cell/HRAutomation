@@ -115,14 +115,10 @@ class EngagerAgent(BaseAgent):
                 "top_skills": (candidate.skills or [])[:3],
                 "ab_variant": variant,
             },
+            ab_variant=variant,
             status="draft",
             scheduled_at=send_time,
         )
-        # ab_variant column added in migration 002_phase2
-        try:
-            setattr(message, "ab_variant", variant)
-        except Exception:
-            pass
         db.add(message)
         await db.flush()
 
@@ -179,7 +175,10 @@ Strength: {evaluation.llm_recommendation or 'Strong technical background'}
 Keep it concise (3-4 paragraphs), and highlight why they specifically are a great fit.
 """
         try:
-            result = await self.with_retry(self._call_llm, system_prompt, user_prompt)
+            result = await self.with_retry(
+                self._call_llm, system_prompt, user_prompt,
+                fallback=lambda: self.fallback(candidate, job_role),
+            )
             if not result or not isinstance(result, dict):
                 result = await self.fallback(candidate, job_role)
             subject = result.get("subject") or f"Exciting {job_role.title} opportunity at our company"
