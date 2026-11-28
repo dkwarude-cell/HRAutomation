@@ -106,7 +106,10 @@ async def run_predictor(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    recruiter_id = payload.recruiter_id or str(current_user.id)
+    # Always the caller's own history: running it for another account is not allowed.
+    if payload.recruiter_id and payload.recruiter_id != str(current_user.id):
+        raise HTTPException(status_code=403, detail="You can only run predictions for your own account")
+    recruiter_id = str(current_user.id)
     agent = PredictorAgent()
     result = await agent.run(recruiter_id, db)
     return result
