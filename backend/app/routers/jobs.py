@@ -92,6 +92,7 @@ async def update_job(
         setattr(job, key, value)
 
     await db.flush()
+    await db.refresh(job)  # reload server-generated columns (updated_at) before serialising
     return JobRoleResponse.model_validate(job)
 
 

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Bell, CheckCheck, Info, User, Briefcase, Mail, Star } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { api } from '@/lib/api';
+import api from '@/lib/api';
 
 interface Notification {
   id: string;
@@ -44,8 +44,8 @@ export function NotificationCenter() {
 
   const fetchNotifications = async () => {
     try {
-      const data = await api.get<Notification[]>('/notifications');
-      setNotifications(data);
+      const res = await api.get<Notification[]>('/notifications');
+      setNotifications(res.data);
     } catch {
       // silently fail
     }

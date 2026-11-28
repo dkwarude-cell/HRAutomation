@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     environment: str = "development"
     debug: bool = False
     log_level: str = "INFO"
+    # Demo data (fake candidates, demo account) is only loaded when explicitly enabled.
+    seed_demo_data: bool = False
 
     # Email (SendGrid)
     sendgrid_api_key: Optional[str] = None

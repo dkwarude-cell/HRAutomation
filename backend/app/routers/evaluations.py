@@ -1,6 +1,8 @@
+from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Body, Depends, HTTPException, BackgroundTasks
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,14 +54,22 @@ async def approve_evaluation(
 
     evaluation.status = "approved"
     await db.flush()
+    await db.refresh(evaluation)  # reload server-generated columns (updated_at) before serialising
 
     background_tasks.add_task(_run_engager, str(evaluation_id))
     return EvaluationResponse.model_validate(evaluation)
 
 
+class RejectRequest(BaseModel):
+    # One of: skills_mismatch, not_enough_experience, overqualified, culture_mismatch,
+    # low_assessment, unavailable. When given, it feeds the Evaluator's feedback loop.
+    reason: Optional[str] = None
+
+
 @router.patch("/{evaluation_id}/reject", response_model=EvaluationResponse)
 async def reject_evaluation(
     evaluation_id: UUID,
+    payload: Optional[RejectRequest] = Body(default=None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -68,6 +78,11 @@ async def reject_evaluation(
     if not evaluation:
         raise HTTPException(status_code=404, detail="Evaluation not found")
 
-    evaluation.status = "rejected"
-    await db.flush()
+    if payload and payload.reason:
+        # Records EvaluatorFeedback, sets status=rejected, recalibrates weights after 10 rejections.
+        await orchestrator.evaluator.feedback_loop.process_rejection(str(evaluation_id), payload.reason, db)
+    else:
+        evaluation.status = "rejected"
+        await db.flush()
+    await db.refresh(evaluation)
     return EvaluationResponse.model_validate(evaluation)
