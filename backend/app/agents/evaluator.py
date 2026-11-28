@@ -1,4 +1,5 @@
 import asyncio
+import math
 import time
 from uuid import UUID
 
@@ -150,18 +151,31 @@ class EvaluatorAgent(BaseAgent):
         batches = [candidate_ids[i:i + batch_size] for i in range(0, len(candidate_ids), batch_size)]
 
         for batch_idx, batch in enumerate(batches):
-            tasks = [
-                self._evaluate_candidate(str(cid), job_role, weights, db)
-                for cid in batch
-            ]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for result in results:
+            # 1) Load the batch with one query. An AsyncSession must never be used by
+            #    concurrent tasks, so all database work stays sequential.
+            candidates = await self._load_candidates(batch, db)
+
+            # 2) Score concurrently. Scoring makes LLM calls only, no database access.
+            scored = await asyncio.gather(
+                *(self._score_candidate(c, job_role) for c in candidates),
+                return_exceptions=True,
+            )
+
+            # 3) Persist one at a time on the shared session.
+            for candidate, result in zip(candidates, scored):
                 if isinstance(result, Exception):
                     errors += 1
-                elif result:
-                    evaluated += 1
-                    if result.get("shortlisted"):
-                        shortlisted += 1
+                    await self.log_error(f"scoring failed for candidate {candidate.id}: {result!r}")
+                    continue
+                try:
+                    saved = await self._persist_evaluation(candidate, job_role, weights, result, db)
+                except Exception as e:  # keep the batch going; report the failure
+                    errors += 1
+                    await self.log_error(f"saving evaluation failed for candidate {candidate.id}: {e!r}")
+                    continue
+                evaluated += 1
+                if saved["shortlisted"]:
+                    shortlisted += 1
 
             if batch_idx < len(batches) - 1:
                 await asyncio.sleep(0.5)
@@ -223,28 +237,47 @@ class EvaluatorAgent(BaseAgent):
             "recommendation": "Review manually for culture fit assessment.",
         }
 
-    async def _evaluate_candidate(self, candidate_id: str, job_role: JobRole, weights: dict, db: AsyncSession) -> dict:
-        candidate_result = await db.execute(
-            select(Candidate).where(Candidate.id == UUID(candidate_id))
-        )
-        candidate = candidate_result.scalar_one_or_none()
-        if not candidate:
-            return {}
-
-        similarity_score = 0.5
-        if candidate.embedding is not None and job_role.embedding is not None:
+    async def _load_candidates(self, candidate_ids: list, db: AsyncSession) -> list:
+        ids = []
+        for cid in candidate_ids:
             try:
-                c_emb = "[" + ",".join(str(x) for x in candidate.embedding) + "]"
-                j_emb = "[" + ",".join(str(x) for x in job_role.embedding) + "]"
-                sim_result = await db.execute(
-                    text("SELECT 1-(CAST(:c AS vector)<=>CAST(:j AS vector)) AS sim"),
-                    {"c": c_emb, "j": j_emb}
-                )
-                row = sim_result.fetchone()
-                if row:
-                    similarity_score = max(0.0, min(1.0, float(row.sim)))
-            except Exception:
-                pass
+                ids.append(UUID(str(cid)))
+            except ValueError:
+                await self.log_error(f"skipping invalid candidate id in queue: {cid!r}")
+        if not ids:
+            return []
+        result = await db.execute(select(Candidate).where(Candidate.id.in_(ids)))
+        by_id = {c.id: c for c in result.scalars().all()}
+        return [by_id[i] for i in ids if i in by_id]   # keep queue order, drop deleted
+
+    @staticmethod
+    def _similarity(candidate: Candidate, job_role: JobRole) -> float:
+        """Cosine similarity of the stored embeddings, in [0, 1]; 0.5 when unknown."""
+        a, b = candidate.embedding, job_role.embedding
+        if a is None or b is None:
+            return 0.5
+        a, b = [float(x) for x in a], [float(x) for x in b]
+        if len(a) != len(b):
+            return 0.5
+        dot = sum(x * y for x, y in zip(a, b))
+        na = math.sqrt(sum(x * x for x in a))
+        nb = math.sqrt(sum(y * y for y in b))
+        if not na or not nb:
+            return 0.5
+        return max(0.0, min(1.0, dot / (na * nb)))
+
+    async def _evaluate_candidate(self, candidate_id: str, job_role: JobRole, weights: dict, db: AsyncSession) -> dict:
+        """Evaluate a single candidate (load, score, save). Used outside batch runs."""
+        candidates = await self._load_candidates([candidate_id], db)
+        if not candidates:
+            return {}
+        scored = await self._score_candidate(candidates[0], job_role)
+        return await self._persist_evaluation(candidates[0], job_role, weights, scored, db)
+
+    async def _score_candidate(self, candidate: Candidate, job_role: JobRole) -> dict:
+        """LLM scoring with deterministic fallback. Makes no database calls, so it is
+        safe to run concurrently for many candidates."""
+        similarity_score = self._similarity(candidate, job_role)
 
         candidate_skills = candidate.skills or []
         required_skills = job_role.required_skills or []
@@ -282,6 +315,13 @@ Evaluate this candidate for the role. Be realistic and detailed.
 
         if not isinstance(llm_result, dict):
             llm_result = await self.fallback(candidate, job_role)
+
+        return {"result": llm_result, "similarity": similarity_score}
+
+    async def _persist_evaluation(self, candidate: Candidate, job_role: JobRole, weights: dict,
+                                  scored: dict, db: AsyncSession) -> dict:
+        llm_result, similarity_score = scored["result"], scored["similarity"]
+        candidate_id = str(candidate.id)
 
         technical = float(llm_result.get("technical_score", 70))
         experience = float(llm_result.get("experience_score", 70))
