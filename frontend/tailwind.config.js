@@ -1,80 +1,75 @@
 /** @type {import('tailwindcss').Config} */
+const token = (name) => `rgb(var(--${name}) / <alpha-value>)`
+
 const config = {
-    darkMode: 'class',
-    content: [
-        './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
-        './src/components/**/*.{js,ts,jsx,tsx,mdx}',
-        './src/app/**/*.{js,ts,jsx,tsx,mdx}',
-    ],
-    theme: {
-        extend: {
-            colors: {
-                background: '#0D0B1F',
-                sidebar: '#0A0820',
-                card: '#13102E',
-                elevated: '#1C1840',
-                border: '#2A2550',
-                muted: '#3D3868',
-                purple: {
-                    50: '#F5F3FF',
-                    100: '#EDE9FE',
-                    200: '#DDD6FE',
-                    300: '#C4B5FD',
-                    400: '#A78BFA',
-                    500: '#8B5CF6',
-                    600: '#7C3AED',
-                    700: '#6D28D9',
-                    800: '#5B21B6',
-                    900: '#4C1D95',
-                },
-                pink: {
-                    500: '#EC4899',
-                    600: '#DB2777',
-                },
-                cyan: {
-                    400: '#22D3EE',
-                    500: '#06B6D4',
-                },
-                green: {
-                    400: '#4ADE80',
-                    500: '#22C55E',
-                },
-                yellow: {
-                    400: '#FACC15',
-                    500: '#EAB308',
-                },
-                red: {
-                    400: '#F87171',
-                    500: '#EF4444',
-                },
-                text: {
-                    primary: '#F1F0FF',
-                    secondary: '#A09DC0',
-                    muted: '#6B6890',
-                },
-            },
-            fontFamily: {
-                sans: ['Inter', 'system-ui', 'sans-serif'],
-                mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
-            },
-            backgroundImage: {
-                'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
-                'purple-glow': 'radial-gradient(ellipse at top, #7C3AED20 0%, transparent 60%)',
-            },
-            boxShadow: {
-                'card': '0 4px 24px rgba(0, 0, 0, 0.4)',
-                'elevated': '0 8px 32px rgba(0, 0, 0, 0.5)',
-                'purple': '0 0 20px rgba(124, 58, 237, 0.3)',
-                'purple-lg': '0 0 40px rgba(124, 58, 237, 0.4)',
-            },
-            borderRadius: {
-                xl: '0.75rem',
-                '2xl': '1rem',
-                '3xl': '1.5rem',
-            },
+  darkMode: 'class',
+  content: [
+    './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/components/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/app/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/lib/**/*.{js,ts,jsx,tsx}',
+    './src/hooks/**/*.{js,ts,jsx,tsx}',
+  ],
+  theme: {
+    extend: {
+      colors: {
+        // Theme-aware surfaces (see globals.css for light and dark values)
+        background: token('bg'),
+        sidebar: token('sidebar'),
+        card: token('card'),
+        elevated: token('elevated'),
+        border: token('border'),
+        'border-strong': token('border-strong'),
+        muted: token('text-3'),
+        text: {
+          primary: token('text'),
+          secondary: token('text-2'),
+          muted: token('text-3'),
         },
+        brand: {
+          DEFAULT: token('brand'),
+          strong: token('brand-strong'),
+          soft: token('brand-soft'),
+        },
+        info: token('info'),
+        success: token('success'),
+        warning: token('warning'),
+        danger: token('danger'),
+        critical: token('critical'),
+        // Fixed purple scale (same in both themes) kept for existing components
+        purple: {
+          50: '#F5F3FF', 100: '#EDE9FE', 200: '#DDD6FE', 300: '#C4B5FD', 400: '#A78BFA',
+          500: '#8B5CF6', 600: '#7C3AED', 700: '#6D28D9', 800: '#5B21B6', 900: '#4C1D95',
+        },
+      },
+      fontFamily: {
+        sans: ['Inter', 'system-ui', 'sans-serif'],
+        display: ['Poppins', 'Inter', 'sans-serif'],
+        mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+      },
+      boxShadow: {
+        card: '0 1px 2px rgb(var(--shadow) / 0.05), 0 8px 24px rgb(var(--shadow) / 0.06)',
+        elevated: '0 12px 40px rgb(var(--shadow) / 0.18)',
+        brand: '0 0 20px rgb(var(--brand) / 0.25)',
+        'brand-lg': '0 0 40px rgb(var(--brand) / 0.35)',
+        // legacy names
+        purple: '0 0 20px rgb(var(--brand) / 0.3)',
+        'purple-lg': '0 0 40px rgb(var(--brand) / 0.4)',
+      },
+      borderRadius: {
+        xl: '0.75rem',
+        '2xl': '1rem',
+        '3xl': '1.5rem',
+      },
+      keyframes: {
+        'fade-in': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } },
+      },
+      animation: {
+        'fade-in': 'fade-in 180ms ease-out',
+      },
     },
-    plugins: [],
+  },
+  plugins: [],
 }
 
 module.exports = config

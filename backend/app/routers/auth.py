@@ -1,5 +1,6 @@
 import os
 import secrets
+from typing import Optional
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -299,6 +300,30 @@ async def google_oauth_callback(code: str, db: AsyncSession = Depends(get_db)):
     redirect = RedirectResponse(url=f"{FRONTEND_URL}/auth/callback?token={jwt_token}")
     _set_refresh_cookie(redirect, refresh)
     return redirect
+
+
+class ProfileUpdate(BaseModel):
+    full_name: Optional[str] = None
+    company: Optional[str] = None
+
+
+@router.patch("/me", response_model=UserResponse)
+async def update_me(
+    payload: ProfileUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Update the signed-in recruiter's name or company (used to sign outreach)."""
+    if payload.full_name is not None:
+        if not payload.full_name.strip():
+            raise HTTPException(status_code=422, detail="Name can't be empty")
+        current_user.full_name = payload.full_name.strip()
+    if payload.company is not None:
+        current_user.company = payload.company.strip() or None
+    db.add(current_user)
+    await db.flush()
+    await db.refresh(current_user)
+    return UserResponse.model_validate(current_user)
 
 
 @router.get("/me", response_model=UserResponse)

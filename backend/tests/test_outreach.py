@@ -122,3 +122,28 @@ def test_outreach_email_is_escaped_and_personal():
     html = svc.send_email.await_args.args[2]
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert "Redrob" not in html and "Personalized for You" not in html
+
+
+async def test_drafts_alternate_tones_and_are_signed_by_recruiter(db_session, user, job_role, candidate, evaluation):
+    from app.models.candidate import Candidate
+    from app.models.evaluation import Evaluation
+    user.company = "Acme Labs"
+    other = Candidate(owner_id=user.id, full_name="Bob Builder", email="bob@example.com", skills=["Python", "AWS"])
+    db_session.add(other)
+    await db_session.flush()
+    ev2 = Evaluation(candidate_id=other.id, job_role_id=job_role.id, overall_score=80, technical_score=80,
+                     experience_score=80, culture_score=60, assessment_score=0, availability_score=70,
+                     similarity_score=0.5, status="approved", dimension_breakdown={})
+    db_session.add(ev2)
+    await db_session.flush()
+    agent = EngagerAgent()
+    first = await agent.draft_message(str(evaluation.id), db_session)
+    second = await agent.draft_message(str(ev2.id), db_session)
+    assert (first["ab_variant"], second["ab_variant"]) == ("A", "B")
+    msgs = (await db_session.execute(select(OutreachMessage).where(OutreachMessage.id.in_(
+        [uuid.UUID(first["message_id"]), uuid.UUID(second["message_id"])])))).scalars().all()
+    for m in msgs:
+        assert "Test Recruiter" in m.body and "Acme Labs" in m.body          # signed by the recruiter
+        assert "ARIA Recruitment Team" not in m.body and "â€" not in (m.subject or "")
+    b = next(m for m in msgs if m.ab_variant == "B")
+    assert "Python" in b.body   # mentions a skill the candidate really shares with the role
