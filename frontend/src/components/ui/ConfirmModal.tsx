@@ -23,22 +23,22 @@ const VARIANT_CONFIG: Record<ModalVariant, {
   confirmBg: string;
 }> = {
   danger: {
-    iconBg: 'bg-red-50',
-    iconColor: 'text-red-500',
+    iconBg: 'bg-critical/10',
+    iconColor: 'text-critical',
     icon: <AlertTriangle className="w-6 h-6" />,
-    confirmBg: 'bg-red-600 hover:bg-red-700',
+    confirmBg: 'bg-critical hover:bg-critical',
   },
   warning: {
-    iconBg: 'bg-amber-50',
-    iconColor: 'text-amber-500',
+    iconBg: 'bg-warning/10',
+    iconColor: 'text-warning',
     icon: <AlertTriangle className="w-6 h-6" />,
-    confirmBg: 'bg-amber-600 hover:bg-amber-700',
+    confirmBg: 'bg-warning hover:bg-warning',
   },
   info: {
-    iconBg: 'bg-purple-50',
-    iconColor: 'text-purple-600',
+    iconBg: 'bg-brand/10',
+    iconColor: 'text-brand-soft',
     icon: <Info className="w-6 h-6" />,
-    confirmBg: 'bg-purple-600 hover:bg-purple-700',
+    confirmBg: 'bg-brand hover:bg-brand-strong',
   },
 };
 
@@ -75,10 +75,10 @@ export function ConfirmModal({
       />
 
       {/* Card */}
-      <div className="relative bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 z-10 animate-in zoom-in-95 duration-200">
+      <div className="relative bg-card rounded-2xl shadow-2xl max-w-md w-full p-6 z-10 animate-in zoom-in-95 duration-200">
         <button
           onClick={onCancel}
-          className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 transition-colors"
+          className="absolute top-4 right-4 text-text-muted hover:text-text-secondary transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
@@ -88,14 +88,14 @@ export function ConfirmModal({
             {config.icon}
           </div>
 
-          <h3 className="text-lg font-bold text-gray-900 mb-2">{title}</h3>
-          <p className="text-sm text-gray-500 mb-6 leading-relaxed">{message}</p>
+          <h3 className="text-lg font-bold text-text-primary mb-2">{title}</h3>
+          <p className="text-sm text-text-secondary mb-6 leading-relaxed">{message}</p>
 
           <div className="flex gap-3 w-full">
             <button
               onClick={onCancel}
               disabled={loading}
-              className="flex-1 px-4 py-2.5 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
+              className="flex-1 px-4 py-2.5 text-sm font-medium text-text-secondary bg-elevated rounded-lg hover:bg-border transition-colors disabled:opacity-50"
             >
               {cancelLabel}
             </button>

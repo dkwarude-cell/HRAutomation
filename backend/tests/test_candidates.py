@@ -175,3 +175,27 @@ async def test_scout_force_skips_cooldown(db_session, job_role):
         forced = await ScoutAgent().run(str(job_role.id), db_session, force=True)
     assert skipped["status"] == "skipped"
     assert "matched_candidates" in forced
+
+
+async def test_skill_counts_are_per_pool(auth_client, db_session, user, candidate):
+    from app.models.user import User as U
+    other = U(email="skills-other@example.com", hashed_password="x", full_name="O")
+    db_session.add(other)
+    await db_session.flush()
+    db_session.add(Candidate(owner_id=user.id, full_name="B", skills=["Python", "Go"]))
+    db_session.add(Candidate(owner_id=other.id, full_name="C", skills=["Python", "Rust"]))
+    await db_session.flush()
+    counts = {x["skill"]: x["count"] for x in (await auth_client.get("/api/v1/candidates/skills")).json()}
+    assert counts["Python"] == 2 and counts["Go"] == 1 and "Rust" not in counts
+
+
+async def test_filter_by_skill_matches_whole_skill_case_insensitively(auth_client, db_session, user):
+    db_session.add_all([Candidate(owner_id=user.id, full_name="Has Go", skills=["Go", "Redis"]),
+                        Candidate(owner_id=user.id, full_name="Has Golang Only", skills=["Django"]),
+                        Candidate(owner_id=user.id, full_name="Both", skills=["go", "Kafka"])])
+    await db_session.flush()
+    r = await auth_client.get("/api/v1/candidates", params={"skills": "Go"})
+    assert r.status_code == 200
+    assert {c["full_name"] for c in r.json()["items"]} == {"Has Go", "Both"}
+    r = await auth_client.get("/api/v1/candidates", params={"skills": "go,kafka"})
+    assert {c["full_name"] for c in r.json()["items"]} == {"Both"}

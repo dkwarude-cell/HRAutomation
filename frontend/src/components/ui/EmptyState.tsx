@@ -23,16 +23,16 @@ export function EmptyState({
   return (
     <div className={`flex flex-col items-center justify-center py-16 px-8 text-center ${className}`}>
       {Icon && (
-        <div className="flex items-center justify-center w-16 h-16 rounded-full bg-purple-50 mb-5">
-          <Icon className="w-8 h-8 text-purple-400" />
+        <div className="flex items-center justify-center w-16 h-16 rounded-full bg-brand/10 mb-5">
+          <Icon className="w-8 h-8 text-brand-soft" />
         </div>
       )}
-      <h3 className="text-lg font-semibold text-gray-900 mb-2">{title}</h3>
-      <p className="text-sm text-gray-500 max-w-sm leading-relaxed mb-6">{description}</p>
+      <h3 className="text-lg font-semibold text-text-primary mb-2">{title}</h3>
+      <p className="text-sm text-text-secondary max-w-sm leading-relaxed mb-6">{description}</p>
       {actionLabel && onAction && (
         <button
           onClick={onAction}
-          className="px-5 py-2.5 bg-purple-600 text-white text-sm font-medium rounded-lg hover:bg-purple-700 transition-colors"
+          className="px-5 py-2.5 bg-brand text-white text-sm font-medium rounded-lg hover:bg-brand-strong transition-colors"
           data-testid="empty-state-action"
         >
           {actionLabel}
