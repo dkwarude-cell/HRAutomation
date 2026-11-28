@@ -32,7 +32,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://aria_user:aria_secret@postgres:5432/aria_db
       REDIS_URL: redis://redis:6379
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
-      JWT_SECRET: ${JWT_SECRET:-aria-super-secret-jwt-key-2026}
+      JWT_SECRET: ${JWT_SECRET:-}   # set in .env; required (32+ chars) when ENVIRONMENT=production
       JWT_EXPIRE_MINUTES: 10080
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-30}
       SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
