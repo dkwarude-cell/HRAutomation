@@ -37,6 +37,8 @@ class Settings(BaseSettings):
 
     # Frontend
     frontend_url: str = "http://localhost:3000"
+    # More allowed browser origins, comma-separated (e.g. a deployed frontend URL)
+    extra_cors_origins: str = ""
 
     # Google OAuth
     google_client_id: Optional[str] = None
