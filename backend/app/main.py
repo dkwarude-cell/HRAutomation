@@ -134,11 +134,14 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SanitizeMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
+    allow_origins=sorted({
         settings.frontend_url,
         "http://localhost:3000",
         "http://127.0.0.1:3000",
-    ],
+        "http://localhost",       # through the nginx proxy on port 80
+        "http://127.0.0.1",
+        *[o.strip() for o in settings.extra_cors_origins.split(",") if o.strip()],
+    }),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

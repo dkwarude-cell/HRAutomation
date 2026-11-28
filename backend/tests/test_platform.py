@@ -40,3 +40,17 @@ class TestMigrations:
         assert version == "006"
         assert "ab_variant" in msg_cols
         assert {"ix_candidates_embedding_ivfflat", "ix_evaluations_candidate_job"} <= indexes
+
+
+class TestCors:
+    @pytest.mark.parametrize("origin", ["http://localhost:3000", "http://localhost"])
+    async def test_frontend_origins_allowed(self, client, origin):
+        r = await client.options("/api/v1/auth/login", headers={
+            "Origin": origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"})
+        assert r.status_code == 200
+        assert r.headers["access-control-allow-origin"] == origin
+
+    async def test_unknown_origin_refused(self, client):
+        r = await client.options("/api/v1/auth/login", headers={
+            "Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
+        assert "access-control-allow-origin" not in r.headers
