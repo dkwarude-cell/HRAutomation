@@ -1,8 +1,8 @@
 FROM python:3.11-slim
 WORKDIR /app
 
-# System dependencies: postgres client, weasyprint (pango/cairo), curl for healthcheck
-RUN apt-get update && apt-get install -y \
+# System dependencies: postgres client libs, weasyprint (pango/cairo) for PDF reports, curl for healthcheck
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     libpq-dev \
     curl \
@@ -18,5 +18,12 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Bake the embedding model into the image (outside /app so a dev bind mount can't hide it):
+# no download at startup, works offline, and cold starts stay fast.
+ENV FASTEMBED_CACHE_PATH=/opt/models
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2', cache_dir='/opt/models')"
+
 COPY . .
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# Hosts such as Render set $PORT; default to 8000 locally.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
