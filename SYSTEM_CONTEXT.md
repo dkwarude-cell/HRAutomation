@@ -1,6 +1,6 @@
 # ARIA — System Context & Deployment Guide
 
-> **Autonomous Recruitment Intelligence Agent** — Full-stack multi-agent AI hiring platform built on top of Redrob.
+> **Autonomous Recruitment Intelligence Agent** — Full-stack multi-agent AI hiring platform by DW SYSTEMS.
 
 ---
 

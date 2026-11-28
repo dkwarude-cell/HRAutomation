@@ -1,5 +1,3 @@
-import asyncio
-import os
 import time
 from datetime import datetime, timezone, timedelta
 from uuid import UUID
@@ -78,6 +76,8 @@ class EngagerAgent(BaseAgent):
 
         if not candidate or not job_role:
             return {"error": "Candidate or JobRole not found"}
+        if await self.is_opted_out(candidate.id, db):
+            return {"error": "Candidate opted out of contact"}
 
         ab = await self._get_or_create_ab_test(job_role.id, db)
         variant = self._select_variant(ab)
@@ -230,70 +230,126 @@ ARIA Recruitment Team
 
         return {"message_id": message_id, "status": "approved"}
 
-    async def simulate_send(self, message_id: str, db: AsyncSession) -> dict:
+    # ------------------------------------------------------------------ sending & tracking
+
+    async def _ab_test_for(self, message: OutreachMessage, db: AsyncSession):
+        campaign = await db.get(OutreachCampaign, message.campaign_id)
+        if not campaign:
+            return None, None
         result = await db.execute(
-            select(OutreachMessage).where(OutreachMessage.id == UUID(message_id))
+            select(ABTest).where(ABTest.job_role_id == campaign.job_role_id)
+            .order_by(ABTest.created_at.desc()).limit(1)
         )
-        message = result.scalar_one_or_none()
-        if not message:
-            return {"error": "Message not found"}
+        return campaign, result.scalar_one_or_none()
 
-        now = datetime.now(timezone.utc)
+    @staticmethod
+    def _variant(message: OutreachMessage):
+        return message.ab_variant or (message.personalization_notes or {}).get("ab_variant")
+
+    async def is_opted_out(self, candidate_id, db: AsyncSession) -> bool:
+        """A candidate who opted out of any message must never be contacted again."""
+        result = await db.execute(
+            select(OutreachMessage.id).where(
+                OutreachMessage.candidate_id == candidate_id,
+                OutreachMessage.status == "opted_out",
+            ).limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def _record_sent(self, message: OutreachMessage, db: AsyncSession, via: str) -> None:
+        """Mark a message sent once and count it in the campaign and the A/B test."""
+        if message.sent_at is not None:
+            return
         message.status = "sent"
-        message.sent_at = now
-
-        # Increment AB test send counter
-        campaign_result = await db.execute(
-            select(OutreachCampaign).where(OutreachCampaign.id == message.campaign_id)
-        )
-        campaign = campaign_result.scalar_one_or_none()
+        message.sent_at = datetime.now(timezone.utc)
+        notes = dict(message.personalization_notes or {})
+        notes["delivery"] = via
+        message.personalization_notes = notes
+        campaign, ab = await self._ab_test_for(message, db)
         if campaign:
-            ab_result = await db.execute(
-                select(ABTest).where(ABTest.job_role_id == campaign.job_role_id).order_by(ABTest.created_at.desc()).limit(1)
-            )
-            ab = ab_result.scalar_one_or_none()
-            variant = getattr(message, "ab_variant", None) or (message.personalization_notes or {}).get("ab_variant")
-            if ab and variant == "A":
-                ab.variant_a_sends = (ab.variant_a_sends or 0) + 1
-            elif ab and variant == "B":
-                ab.variant_b_sends = (ab.variant_b_sends or 0) + 1
-
-            if ab and not ab.winner:
-                await self.determine_winner(str(ab.id), db)
-
+            campaign.sent_count = (campaign.sent_count or 0) + 1
+        variant = self._variant(message)
+        if ab and variant == "A":
+            ab.variant_a_sends = (ab.variant_a_sends or 0) + 1
+        elif ab and variant == "B":
+            ab.variant_b_sends = (ab.variant_b_sends or 0) + 1
+        if ab and not ab.winner:
+            await self.determine_winner(str(ab.id), db)
+        db.add(AgentLog(agent_name=self.name, action="send_message", status="success",
+                        candidate_id=message.candidate_id,
+                        message=f"Message marked sent ({via})"))
         await db.flush()
 
-        # Real send via SendGrid if API key set
-        if os.getenv("SENDGRID_API_KEY"):
-            try:
-                from app.services.email_service import email_service
-                candidate_result = await db.execute(
-                    select(Candidate).where(Candidate.id == message.candidate_id)
-                )
-                candidate = candidate_result.scalar_one_or_none()
-                if candidate and candidate.email:
-                    await email_service.send_outreach_message(
-                        to=candidate.email,
-                        subject=message.subject or "Opportunity",
-                        body=message.body,
-                    )
-            except Exception as e:
-                from app.core.logging import logger
-                logger.warning("outreach_email_send_failed", message_id=message_id, error=str(e))
+    async def send_message(self, message_id: str, db: AsyncSession, recruiter_name: str = "") -> dict:
+        """Send a message by email. Requires SENDGRID_API_KEY; never pretends to send.
 
-        log = AgentLog(
-            agent_name=self.name,
-            action="send_message",
-            status="success",
-            candidate_id=message.candidate_id,
-            message=f"Message sent to candidate",
+        Returns {"status": "sent"} on success, or {"error": ...} with a reason the
+        API turns into a clear message (not_configured, no_email, opted_out, send_failed)."""
+        message = await db.get(OutreachMessage, UUID(message_id))
+        if not message:
+            return {"error": "not_found"}
+        if message.sent_at is not None:
+            return {"status": message.status, "already_sent": True}
+        if await self.is_opted_out(message.candidate_id, db):
+            return {"error": "opted_out"}
+        candidate = await db.get(Candidate, message.candidate_id)
+        if not candidate or not candidate.email:
+            return {"error": "no_email"}
+
+        from app.services.email_service import email_service
+        if not email_service.configured:
+            return {"error": "not_configured"}
+        result = await email_service.send_outreach_message(
+            candidate_email=candidate.email,
+            subject=message.subject or "An opportunity you may like",
+            body=message.body,
+            recruiter_name=recruiter_name or "the hiring team",
         )
-        db.add(log)
+        if not result.get("success"):
+            return {"error": "send_failed", "detail": result.get("error") or result.get("reason")}
+        await self._record_sent(message, db, via="sendgrid")
+        return {"message_id": message_id, "status": "sent", "sent_at": message.sent_at.isoformat()}
+
+    async def simulate_send(self, message_id: str, db: AsyncSession) -> dict:
+        """Deprecated name kept for compatibility: sends for real or reports why it can't."""
+        return await self.send_message(message_id, db)
+
+    async def mark_outcome(self, message_id: str, outcome: str, db: AsyncSession, positive: bool = False) -> dict:
+        """Record what really happened to a message: sent (by hand), replied, bounced, opted_out."""
+        message = await db.get(OutreachMessage, UUID(message_id))
+        if not message:
+            return {"error": "not_found"}
+        now = datetime.now(timezone.utc)
+        if outcome == "sent":
+            await self._record_sent(message, db, via="manual")
+        elif outcome == "replied":
+            if message.sent_at is None:
+                await self._record_sent(message, db, via="manual")
+            first_reply = message.replied_at is None
+            message.status = "replied"
+            message.replied_at = message.replied_at or now
+            notes = dict(message.personalization_notes or {})
+            notes["reply_positive"] = bool(positive)
+            message.personalization_notes = notes
+            if first_reply:
+                campaign, ab = await self._ab_test_for(message, db)
+                if campaign:
+                    campaign.replied_count = (campaign.replied_count or 0) + 1
+                variant = self._variant(message)
+                if ab and variant == "A":
+                    ab.variant_a_replies = (ab.variant_a_replies or 0) + 1
+                elif ab and variant == "B":
+                    ab.variant_b_replies = (ab.variant_b_replies or 0) + 1
+                if ab and not ab.winner:
+                    await self.determine_winner(str(ab.id), db)
+        elif outcome in ("bounced", "opted_out"):
+            message.status = outcome
+        else:
+            return {"error": "invalid_outcome"}
+        db.add(AgentLog(agent_name=self.name, action=f"message_{outcome}", status="success",
+                        candidate_id=message.candidate_id, message=f"Message marked {outcome}"))
         await db.flush()
-
-        asyncio.create_task(self._simulate_open(message_id))
-
-        return {"message_id": message_id, "status": "sent", "sent_at": now.isoformat()}
+        return {"message_id": message_id, "status": message.status}
 
     async def determine_winner(self, ab_test_id: str, db: AsyncSession) -> dict:
         result = await db.execute(select(ABTest).where(ABTest.id == UUID(ab_test_id)))
@@ -306,21 +362,10 @@ ARIA Recruitment Team
 
         a_rate = (ab.variant_a_replies or 0) / max(ab.variant_a_sends or 1, 1)
         b_rate = (ab.variant_b_replies or 0) / max(ab.variant_b_sends or 1, 1)
+        if a_rate == b_rate:
+            return {"status": "tied", "variant_a_reply_rate": a_rate, "variant_b_reply_rate": b_rate}
 
-        winner = "A" if a_rate >= b_rate else "B"
+        winner = "A" if a_rate > b_rate else "B"
         ab.winner = winner
         await db.flush()
         return {"winner": winner, "variant_a_reply_rate": a_rate, "variant_b_reply_rate": b_rate}
-
-    async def _simulate_open(self, message_id: str):
-        await asyncio.sleep(30)
-        from app.database import AsyncSessionLocal
-        async with AsyncSessionLocal() as db:
-            result = await db.execute(
-                select(OutreachMessage).where(OutreachMessage.id == UUID(message_id))
-            )
-            message = result.scalar_one_or_none()
-            if message and message.status == "sent":
-                message.status = "opened"
-                message.opened_at = datetime.now(timezone.utc)
-                await db.commit()

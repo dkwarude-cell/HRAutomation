@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 from datetime import datetime
 
@@ -33,6 +33,7 @@ class MessageResponse(BaseModel):
     subject: Optional[str] = None
     body: str
     personalization_notes: Dict[str, Any]
+    ab_variant: Optional[str] = None
     status: str
     scheduled_at: Optional[datetime] = None
     sent_at: Optional[datetime] = None
@@ -41,3 +42,15 @@ class MessageResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class MessageUpdate(BaseModel):
+    """Edit a draft before it is sent."""
+    subject: Optional[str] = None
+    body: Optional[str] = None
+
+
+class MessageOutcome(BaseModel):
+    """What really happened to a message, recorded by the recruiter."""
+    outcome: Literal["sent", "replied", "bounced", "opted_out"]
+    positive: bool = False   # with "replied": the candidate is interested
