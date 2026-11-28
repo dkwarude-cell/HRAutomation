@@ -102,7 +102,7 @@ class TestEvaluatorAgent:
         """Regression: concurrent scoring used to share one AsyncSession and fail."""
         ids = []
         for i in range(25):
-            c = Candidate(full_name=f"Cand {i}", email=f"batch{i}_{uuid.uuid4().hex[:6]}@example.com",
+            c = Candidate(owner_id=user.id, full_name=f"Cand {i}", email=f"batch{i}_{uuid.uuid4().hex[:6]}@example.com",
                           skills=["Python", "AWS"] if i % 2 else ["Java"], years_experience=i % 9,
                           assessment_score=60, activity_score=60)
             db_session.add(c)

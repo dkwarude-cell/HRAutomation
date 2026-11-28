@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Column, String, Integer, Float, DateTime, Text, func, ARRAY
+from sqlalchemy import Column, String, Integer, Float, DateTime, Text, func, ForeignKey, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
@@ -9,10 +9,14 @@ from app.database import Base
 
 class Candidate(Base):
     __tablename__ = "candidates"
+    # The same person can be a candidate for several recruiters; an email is unique per owner.
+    __table_args__ = (UniqueConstraint("owner_id", "email", name="uq_candidates_owner_email"),)
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # The recruiter whose talent pool this candidate belongs to. Every query is scoped by it.
+    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     full_name = Column(String(255), nullable=False)
-    email = Column(String(255), unique=True, nullable=True)
+    email = Column(String(255), nullable=True, index=True)
     phone = Column(String(50), nullable=True)
     location = Column(String(255), nullable=True)
     current_company = Column(String(255), nullable=True)

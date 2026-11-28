@@ -11,6 +11,8 @@ from app.models.user import User
 from app.schemas.outreach import (CampaignCreate, CampaignResponse, MessageOutcome, MessageResponse,
                                   MessageUpdate)
 from app.auth import get_current_user
+from app.access import (campaign_scope, get_owned_campaign, get_owned_job, get_owned_message,
+                        message_scope)
 from app.agents.engager import EngagerAgent
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
@@ -24,6 +26,7 @@ async def get_ab_test(
     current_user: User = Depends(get_current_user),
 ):
     from app.models.ab_test import ABTest
+    await get_owned_job(db, job_role_id, current_user.id)
     result = await db.execute(
         select(ABTest).where(ABTest.job_role_id == job_role_id).order_by(ABTest.created_at.desc()).limit(1)
     )
@@ -52,7 +55,7 @@ async def list_campaigns(
     current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(OutreachCampaign).order_by(OutreachCampaign.created_at.desc())
+        select(OutreachCampaign).where(campaign_scope(current_user.id)).order_by(OutreachCampaign.created_at.desc())
     )
     return [CampaignResponse.model_validate(c) for c in result.scalars().all()]
 
@@ -63,6 +66,7 @@ async def create_campaign(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await get_owned_job(db, payload.job_role_id, current_user.id)
     campaign = OutreachCampaign(**payload.model_dump())
     db.add(campaign)
     await db.flush()
@@ -75,10 +79,7 @@ async def get_campaign(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(OutreachCampaign).where(OutreachCampaign.id == campaign_id))
-    campaign = result.scalar_one_or_none()
-    if not campaign:
-        raise HTTPException(status_code=404, detail="Campaign not found")
+    campaign = await get_owned_campaign(db, campaign_id, current_user.id)
     return CampaignResponse.model_validate(campaign)
 
 
@@ -88,6 +89,7 @@ async def list_campaign_messages(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await get_owned_campaign(db, campaign_id, current_user.id)
     result = await db.execute(
         select(OutreachMessage)
         .where(OutreachMessage.campaign_id == campaign_id)
@@ -102,7 +104,8 @@ async def list_all_messages(
     current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(OutreachMessage).order_by(OutreachMessage.created_at.desc()).limit(100)
+        select(OutreachMessage).where(message_scope(current_user.id))
+        .order_by(OutreachMessage.created_at.desc()).limit(100)
     )
     return [MessageResponse.model_validate(m) for m in result.scalars().all()]
 
@@ -113,10 +116,7 @@ async def get_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(OutreachMessage).where(OutreachMessage.id == message_id))
-    message = result.scalar_one_or_none()
-    if not message:
-        raise HTTPException(status_code=404, detail="Message not found")
+    message = await get_owned_message(db, message_id, current_user.id)
     return MessageResponse.model_validate(message)
 
 
@@ -126,6 +126,7 @@ async def approve_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await get_owned_message(db, message_id, current_user.id)
     await engager.approve_and_queue(str(message_id), db)
     result = await db.execute(select(OutreachMessage).where(OutreachMessage.id == message_id))
     message = result.scalar_one_or_none()
@@ -142,9 +143,7 @@ async def update_message(
     current_user: User = Depends(get_current_user),
 ):
     """Edit a message's subject or body. Only possible before it has been sent."""
-    message = await db.get(OutreachMessage, message_id)
-    if not message:
-        raise HTTPException(status_code=404, detail="Message not found")
+    message = await get_owned_message(db, message_id, current_user.id)
     if message.sent_at is not None:
         raise HTTPException(status_code=409, detail="This message has already been sent and can't be edited")
     if payload.body is not None and not payload.body.strip():
@@ -175,6 +174,7 @@ async def send_message(
     current_user: User = Depends(get_current_user),
 ):
     """Send the message by email. Fails clearly instead of pretending when email isn't configured."""
+    await get_owned_message(db, message_id, current_user.id)
     result = await engager.send_message(str(message_id), db, recruiter_name=current_user.full_name)
     if "error" in result:
         code, detail = _SEND_ERRORS.get(result["error"], (500, "Sending failed"))
@@ -194,6 +194,7 @@ async def record_outcome(
     current_user: User = Depends(get_current_user),
 ):
     """Record what really happened: sent by hand, replied (interested or not), bounced, opted out."""
+    await get_owned_message(db, message_id, current_user.id)
     result = await engager.mark_outcome(str(message_id), payload.outcome, db, positive=payload.positive)
     if result.get("error") == "not_found":
         raise HTTPException(status_code=404, detail="Message not found")

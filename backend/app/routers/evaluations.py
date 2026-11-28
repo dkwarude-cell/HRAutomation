@@ -11,6 +11,7 @@ from app.models.evaluation import Evaluation
 from app.models.user import User
 from app.schemas.evaluation import EvaluationResponse
 from app.auth import get_current_user
+from app.access import get_owned_evaluation
 from app.agents.orchestrator import orchestrator
 
 router = APIRouter(prefix="/evaluations", tags=["evaluations"])
@@ -33,10 +34,7 @@ async def get_evaluation(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Evaluation).where(Evaluation.id == evaluation_id))
-    evaluation = result.scalar_one_or_none()
-    if not evaluation:
-        raise HTTPException(status_code=404, detail="Evaluation not found")
+    evaluation = await get_owned_evaluation(db, evaluation_id, current_user.id)
     return EvaluationResponse.model_validate(evaluation)
 
 
@@ -47,10 +45,7 @@ async def approve_evaluation(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Evaluation).where(Evaluation.id == evaluation_id))
-    evaluation = result.scalar_one_or_none()
-    if not evaluation:
-        raise HTTPException(status_code=404, detail="Evaluation not found")
+    evaluation = await get_owned_evaluation(db, evaluation_id, current_user.id)
 
     evaluation.status = "approved"
     await db.flush()
@@ -73,10 +68,7 @@ async def reject_evaluation(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Evaluation).where(Evaluation.id == evaluation_id))
-    evaluation = result.scalar_one_or_none()
-    if not evaluation:
-        raise HTTPException(status_code=404, detail="Evaluation not found")
+    evaluation = await get_owned_evaluation(db, evaluation_id, current_user.id)
 
     if payload and payload.reason:
         # Records EvaluatorFeedback, sets status=rejected, recalibrates weights after 10 rejections.

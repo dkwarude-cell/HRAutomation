@@ -12,6 +12,7 @@ from app.models.user import User
 from app.schemas.candidate import CandidateCreate, CandidateResponse, CandidateList
 from app.schemas.evaluation import EvaluationResponse
 from app.auth import get_current_user
+from app.access import candidate_scope, evaluation_scope, get_owned_candidate, get_owned_job
 from app.services.embedding_service import embedding_service
 
 router = APIRouter(prefix="/candidates", tags=["candidates"])
@@ -23,9 +24,10 @@ async def list_opportunities(
     candidate_id: UUID = Query(...),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_candidate(db, candidate_id, current_user.id)
     result = await db.execute(
         select(Evaluation)
-        .where(Evaluation.candidate_id == candidate_id)
+        .where(Evaluation.candidate_id == candidate_id, evaluation_scope(current_user.id))
         .order_by(Evaluation.overall_score.desc())
     )
     evaluations = result.scalars().all()
@@ -59,7 +61,7 @@ async def list_candidates(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    query = select(Candidate)
+    query = select(Candidate).where(candidate_scope(current_user.id))
 
     if skills:
         skill_list = [s.strip() for s in skills.split(",") if s.strip()]
@@ -107,10 +109,7 @@ async def get_candidate(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Candidate).where(Candidate.id == candidate_id))
-    candidate = result.scalar_one_or_none()
-    if not candidate:
-        raise HTTPException(status_code=404, detail="Candidate not found")
+    candidate = await get_owned_candidate(db, candidate_id, current_user.id)
     return CandidateResponse.model_validate(candidate)
 
 
@@ -120,7 +119,14 @@ async def create_candidate(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    candidate = Candidate(**payload.model_dump())
+    data = payload.model_dump()
+    if data.get("email"):
+        data["email"] = data["email"].strip().lower()
+        duplicate = await db.scalar(select(Candidate.id).where(candidate_scope(current_user.id),
+                                                               Candidate.email == data["email"]))
+        if duplicate:
+            raise HTTPException(status_code=409, detail="A candidate with this email is already in your talent pool")
+    candidate = Candidate(**data, owner_id=current_user.id)
 
     text = f"{candidate.full_name} {candidate.current_role or ''} {candidate.bio or ''} {' '.join(candidate.skills or [])}"
     try:
@@ -141,6 +147,8 @@ async def get_candidate_journey(
     current_user: User = Depends(get_current_user),
 ):
     from app.services.journey_service import journey_service
+    await get_owned_candidate(db, candidate_id, current_user.id)
+    await get_owned_job(db, job_role_id, current_user.id)
     events = await journey_service.get_journey(str(candidate_id), str(job_role_id), db)
     return [
         {
@@ -159,9 +167,10 @@ async def get_candidate_evaluations(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await get_owned_candidate(db, candidate_id, current_user.id)
     result = await db.execute(
         select(Evaluation)
-        .where(Evaluation.candidate_id == candidate_id)
+        .where(Evaluation.candidate_id == candidate_id, evaluation_scope(current_user.id))
         .order_by(Evaluation.overall_score.desc())
     )
     evaluations = result.scalars().all()

@@ -146,7 +146,7 @@ class PredictorAgent(BaseAgent):
         if len(jobs) < MIN_JOBS:
             message = (f"Not enough hiring history to forecast: {len(jobs)} job(s); "
                        f"at least {MIN_JOBS} are needed.")
-            db.add(AgentLog(agent_name=self.name, action="forecast_hiring", status="skipped", message=message,
+            db.add(AgentLog(agent_name=self.name, recruiter_id=UUID(recruiter_id), action="forecast_hiring", status="skipped", message=message,
                             details={"jobs": len(jobs), "needed": MIN_JOBS},
                             duration_ms=int((time.time() - start_time) * 1000)))
             await db.flush()
@@ -170,7 +170,7 @@ class PredictorAgent(BaseAgent):
 
         top_skills = [s for s, _ in signals["top_skills"]]
         note = "" if predictions else " No repeating roles yet, so no forecast was made."
-        db.add(AgentLog(agent_name=self.name, action="forecast_hiring", status="success",
+        db.add(AgentLog(agent_name=self.name, recruiter_id=UUID(recruiter_id), action="forecast_hiring", status="success",
                         message=f"Created {created} prediction(s) from {signals['total_roles']} past roles ({source}).{note}",
                         details={"created": created, "source": source, "top_skills": top_skills},
                         duration_ms=int((time.time() - start_time) * 1000)))

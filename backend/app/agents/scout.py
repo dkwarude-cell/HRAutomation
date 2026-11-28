@@ -87,8 +87,9 @@ class ScoutAgent(BaseAgent):
                 await self._log(db, job_role_id, "embed_job", "error", str(e))
                 job_embedding = None
 
+            owner = job_role.recruiter_id   # only this recruiter's talent pool
             candidates_result = await db.execute(
-                select(Candidate).where(Candidate.embedding.is_(None)).limit(500)
+                select(Candidate).where(Candidate.owner_id == owner, Candidate.embedding.is_(None)).limit(500)
             )
             candidates_without_embedding = candidates_result.scalars().all()
 
@@ -120,20 +121,21 @@ class ScoutAgent(BaseAgent):
                         SELECT id, full_name, 1-(embedding<=>CAST(:job_emb AS vector)) AS sim
                         FROM candidates
                         WHERE embedding IS NOT NULL
+                          AND owner_id = :owner
                           AND 1-(embedding<=>CAST(:job_emb AS vector)) > 0.3
                         ORDER BY sim DESC
                         LIMIT 200
                         """
                     )
-                    sim_result = await db.execute(sim_query, {"job_emb": emb_str})
+                    sim_result = await db.execute(sim_query, {"job_emb": emb_str, "owner": owner})
                     rows = sim_result.fetchall()
                     matched_ids = [str(row.id) for row in rows]
                 except Exception as e:
                     await self._log(db, job_role_id, "vector_search", "error", str(e))
-                    all_result = await db.execute(select(Candidate.id).limit(200))
+                    all_result = await db.execute(select(Candidate.id).where(Candidate.owner_id == owner).limit(200))
                     matched_ids = [str(row.id) for row in all_result.fetchall()]
             else:
-                all_result = await db.execute(select(Candidate.id).limit(200))
+                all_result = await db.execute(select(Candidate.id).where(Candidate.owner_id == owner).limit(200))
                 matched_ids = [str(row.id) for row in all_result.fetchall()]
 
             # Filter out already-evaluated candidates

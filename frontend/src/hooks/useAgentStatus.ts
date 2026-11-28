@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import api from '@/lib/api'
 import { useAppStore, AgentStatus } from '@/store/useAppStore'
-import { isAuthenticated } from '@/lib/auth'
+import { getToken, isAuthenticated } from '@/lib/auth'
 
 export function useAgentStatus() {
   const setAgentStatuses = useAppStore((s) => s.setAgentStatuses)
@@ -30,7 +30,7 @@ export function useAgentStatus() {
     if (!authenticated) return
 
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1'
-    const wsUrl = apiUrl.replace('http', 'ws').replace('/api/v1', '') + '/api/v1/agents/ws/agent-events'
+    const wsUrl = apiUrl.replace('http', 'ws').replace('/api/v1', '') + '/api/v1/agents/ws/agent-events?token=' + encodeURIComponent(getToken() || '')
 
     let stopped = false
 

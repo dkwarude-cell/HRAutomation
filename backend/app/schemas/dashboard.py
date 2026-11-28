@@ -10,7 +10,7 @@ class MetricsResponse(BaseModel):
     outreach_sent: int
     outreach_opened: int
     outreach_replied: int
-    avg_time_to_shortlist_hours: float
+    avg_time_to_shortlist_hours: Optional[float] = None  # None until something is shortlisted
     total_evaluations: int
     shortlisted_count: int
 
