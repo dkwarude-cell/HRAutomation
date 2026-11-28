@@ -125,7 +125,8 @@ Key endpoints:
 | `DATABASE_URL` | `postgresql+asyncpg://aria_user:aria_secret@postgres:5432/aria_db` | Postgres + pgvector DSN |
 | `REDIS_URL` | `redis://redis:6379` | Redis queues / cache |
 | `OPENROUTER_API_KEY` | _required_ | LLM access |
-| `JWT_SECRET` | `aria-super-secret-jwt-key-2026` | JWT signing key |
+| `JWT_SECRET` | _required in production_ | JWT signing key, 32+ random characters (`python -c "import secrets; print(secrets.token_hex(32))"`). Without it, development uses a random per-start secret and production refuses to start |
+| `SEED_DEMO_DATA` | `false` | Load fake demo candidates and the demo account (testing only) |
 | `JWT_EXPIRE_MINUTES` | `10080` | Access token TTL |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token TTL |
 | `SENDGRID_API_KEY` | _optional_ | Enables real email send |

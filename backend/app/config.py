@@ -1,6 +1,15 @@
-from pydantic_settings import BaseSettings
+import logging
+import secrets
 from functools import lru_cache
 from typing import Optional
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings
+
+# Secret that used to be hard-coded (and is visible in the public repository history).
+# Never accept it: anyone could forge login tokens with it.
+_KNOWN_PUBLIC_SECRETS = {"aria-super-secret-jwt-key-2026"}
+_MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -8,7 +17,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://aria_user:aria_secret@localhost:5432/aria_db"
     redis_url: str = "redis://localhost:6379"
     openrouter_api_key: str = ""
-    jwt_secret: str = "aria-super-secret-jwt-key-2026"
+    # Must be set via the JWT_SECRET environment variable (32+ random characters).
+    jwt_secret: str = ""
     jwt_expire_minutes: int = 10080
     refresh_token_expire_days: int = 30
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
@@ -40,6 +50,27 @@ class Settings(BaseSettings):
         env_file = ".env"
         env_file_encoding = "utf-8"
         extra = "ignore"
+
+    @model_validator(mode="after")
+    def _check_jwt_secret(self):
+        secret = (self.jwt_secret or "").strip()
+        weak = (not secret or secret in _KNOWN_PUBLIC_SECRETS or len(secret) < _MIN_SECRET_LENGTH)
+        if not weak:
+            return self
+        if self.environment.lower() in ("production", "prod", "staging"):
+            raise ValueError(
+                f"JWT_SECRET must be set to a random value of at least {_MIN_SECRET_LENGTH} characters "
+                f"in {self.environment} (generate one with: "
+                f"python -c \"import secrets; print(secrets.token_hex(32))\")"
+            )
+        # Development: never fall back to a public value. Use a random per-process secret;
+        # logins reset whenever the server restarts until JWT_SECRET is configured.
+        self.jwt_secret = secrets.token_hex(32)
+        logging.getLogger("aria.config").warning(
+            "JWT_SECRET is missing or too weak; using a random secret for this process. "
+            "Users will be logged out on every restart. Set JWT_SECRET in .env to fix this."
+        )
+        return self
 
 
 @lru_cache()
