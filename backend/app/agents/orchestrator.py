@@ -14,7 +14,7 @@ class AgentOrchestrator:
         self.engager = EngagerAgent()
         self.predictor = PredictorAgent()
 
-    async def on_job_role_created(self, job_role_id: str, db: AsyncSession) -> dict:
+    async def on_job_role_created(self, job_role_id: str, db: AsyncSession, force: bool = False) -> dict:
         results = {}
 
         log_start = AgentLog(
@@ -27,7 +27,7 @@ class AgentOrchestrator:
         await db.flush()
 
         try:
-            scout_result = await self.scout.run(job_role_id, db)
+            scout_result = await self.scout.run(job_role_id, db, force=force)
             results["scout"] = scout_result
         except Exception as e:
             results["scout"] = {"error": str(e)}
