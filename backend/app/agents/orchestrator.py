@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.scout import ScoutAgent
@@ -20,6 +22,7 @@ class AgentOrchestrator:
         log_start = AgentLog(
             agent_name="Orchestrator",
             action="pipeline_start",
+            job_role_id=UUID(job_role_id),
             status="running",
             message=f"Starting Scout → Evaluator pipeline for job {job_role_id}",
         )
@@ -42,6 +45,7 @@ class AgentOrchestrator:
         log_done = AgentLog(
             agent_name="Orchestrator",
             action="pipeline_complete",
+            job_role_id=UUID(job_role_id),
             status="success",
             message=f"Pipeline complete: {results.get('scout', {}).get('matched_candidates', 0)} matched, "
                     f"{results.get('evaluator', {}).get('shortlisted', 0)} shortlisted",

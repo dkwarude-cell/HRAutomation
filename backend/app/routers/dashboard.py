@@ -66,3 +66,17 @@ async def get_score_distribution(
 ):
     """How many evaluations fall into each 10-point score band."""
     return await analytics_service.get_match_score_distribution(current_user.id, job_role_id, db)
+
+
+@router.get("/system")
+async def system_status(current_user: User = Depends(get_current_user)):
+    """Which optional integrations are configured, so the UI can explain what is active."""
+    from app.config import settings
+    from app.services.email_service import email_service
+    from app.services.llm_service import llm_service
+    return {
+        "ai_scoring": llm_service.configured,
+        "email_sending": email_service.configured,
+        "slack_digest": bool(settings.slack_bot_token and settings.slack_channel_id),
+        "environment": settings.environment,
+    }

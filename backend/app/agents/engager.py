@@ -2,7 +2,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.base_agent import BaseAgent
@@ -12,6 +12,7 @@ from app.models.job_role import JobRole
 from app.models.outreach import OutreachMessage, OutreachCampaign
 from app.models.ab_test import ABTest
 from app.models.agent_log import AgentLog
+from app.models.user import User
 from app.services.llm_service import llm_service
 from app.services.redis_service import redis_service
 
@@ -47,6 +48,20 @@ class EngagerAgent(BaseAgent):
         await db.flush()
         return ab
 
+    async def _next_variant(self, ab: ABTest, job_role_id, db: AsyncSession) -> str:
+        """The winner once there is one; otherwise the tone used least so far for this role,
+        counted over drafted messages so consecutive drafts alternate A, B, A, B."""
+        if ab.winner:
+            return ab.winner
+        rows = await db.execute(
+            select(OutreachMessage.ab_variant, func.count(OutreachMessage.id))
+            .join(OutreachCampaign, OutreachCampaign.id == OutreachMessage.campaign_id)
+            .where(OutreachCampaign.job_role_id == job_role_id)
+            .group_by(OutreachMessage.ab_variant)
+        )
+        counts = {v: n for v, n in rows.all()}
+        return "A" if counts.get("A", 0) <= counts.get("B", 0) else "B"
+
     def _select_variant(self, ab: ABTest) -> str:
         """Round-robin assignment based on total sends."""
         if ab.winner:
@@ -80,12 +95,14 @@ class EngagerAgent(BaseAgent):
             return {"error": "Candidate opted out of contact"}
 
         ab = await self._get_or_create_ab_test(job_role.id, db)
-        variant = self._select_variant(ab)
+        variant = await self._next_variant(ab, job_role.id, db)
+        sender = await db.get(User, job_role.recruiter_id)
         system_prompt = ab.variant_a_prompt if variant == "A" else ab.variant_b_prompt
 
         send_time = datetime.now(timezone.utc) + timedelta(hours=9)
 
-        subject, body = await self._generate_message(candidate, job_role, evaluation, system_prompt)
+        subject, body = await self._generate_message(candidate, job_role, evaluation, system_prompt,
+                                                     variant=variant, sender=sender)
 
         campaign_result = await db.execute(
             select(OutreachCampaign).where(OutreachCampaign.job_role_id == job_role.id).limit(1)
@@ -149,13 +166,43 @@ class EngagerAgent(BaseAgent):
         )
         return llm_service.parse_json_response(raw) or {}
 
-    async def fallback(self, candidate, job_role, *args, **kwargs) -> dict:
-        return {
-            "subject": f"Exciting {job_role.title} opportunity — we think you'd be a great fit",
-            "body": self._fallback_body(candidate, job_role),
-        }
+    @staticmethod
+    def _shared_skills(candidate: Candidate, job_role: JobRole) -> list:
+        required = {str(x).lower(): str(x) for x in (job_role.required_skills or [])}
+        return [required[str(x).lower()] for x in (candidate.skills or []) if str(x).lower() in required][:3]
 
-    async def _generate_message(self, candidate: Candidate, job_role: JobRole, evaluation: Evaluation, system_prompt: str):
+    async def fallback(self, candidate, job_role, *args, variant: str = "A", sender=None, **kwargs) -> dict:
+        """Template message used when no LLM is configured. Two genuinely different tones
+        (A warm, B direct) so the A/B test still means something; signed by the recruiter."""
+        first = (candidate.full_name or "").split()[0] if candidate.full_name else "there"
+        shared = self._shared_skills(candidate, job_role)
+        skills = ", ".join(shared) if shared else ", ".join((candidate.skills or [])[:2])
+        name = (getattr(sender, "full_name", None) or "").strip() or "The hiring team"
+        company = (getattr(sender, "company", None) or "").strip()
+        at = f" at {company}" if company else ""
+        where = f" ({job_role.location})" if getattr(job_role, "location", None) else ""
+        sign = f"{name}{chr(10) + company if company else ''}"
+        background = f" and your work with {skills}" if skills else ""
+        if variant == "B":
+            subject = f"{job_role.title} role{at}"
+            body = (f"Hi {first},\n\n"
+                    f"I'm hiring a {job_role.title}{at}{where}. Your experience"
+                    f"{' as ' + candidate.current_role if candidate.current_role else ''}{background} matches what the role needs.\n\n"
+                    f"Would you be open to a 20-minute call this week or next to see if it's a fit?\n\n"
+                    f"Regards,\n{sign}")
+        else:
+            subject = f"{first}, a {job_role.title} role you might like"
+            body = (f"Hi {first},\n\n"
+                    f"I came across your profile{' at ' + candidate.current_company if candidate.current_company else ''}{background} caught my eye.\n\n"
+                    f"We're looking for a {job_role.title}{at}{where}, and I think you could do great things here.\n\n"
+                    f"Fancy a relaxed 20-minute chat? No preparation needed.\n\n"
+                    f"Best,\n{sign}")
+        return {"subject": subject, "body": body}
+
+    async def _generate_message(self, candidate: Candidate, job_role: JobRole, evaluation: Evaluation, system_prompt: str,
+                                variant: str = "A", sender=None):
+        sender_name = (getattr(sender, "full_name", None) or "the hiring team")
+        sender_company = f", {sender.company}" if getattr(sender, "company", None) else ""
         user_prompt = f"""
 Write a personalized outreach email for:
 
@@ -172,38 +219,21 @@ Required Skills: {', '.join((job_role.required_skills or [])[:5])}
 Match Score: {evaluation.overall_score:.0f}/100
 Strength: {evaluation.llm_recommendation or 'Strong technical background'}
 
-Keep it concise (3-4 paragraphs), and highlight why they specifically are a great fit.
+Sign the email as: {sender_name}{sender_company}
+Keep it concise (3-4 short paragraphs) and specific to this person. Do not invent salary, perks or facts.
 """
         try:
             result = await self.with_retry(
                 self._call_llm, system_prompt, user_prompt,
-                fallback=lambda: self.fallback(candidate, job_role),
+                fallback=lambda: self.fallback(candidate, job_role, variant=variant, sender=sender),
             )
+            template = await self.fallback(candidate, job_role, variant=variant, sender=sender)
             if not result or not isinstance(result, dict):
-                result = await self.fallback(candidate, job_role)
-            subject = result.get("subject") or f"Exciting {job_role.title} opportunity at our company"
-            body = result.get("body") or self._fallback_body(candidate, job_role)
-            return subject, body
+                result = template
+            return result.get("subject") or template["subject"], result.get("body") or template["body"]
         except Exception:
-            fb = await self.fallback(candidate, job_role)
+            fb = await self.fallback(candidate, job_role, variant=variant, sender=sender)
             return fb["subject"], fb["body"]
-
-    def _fallback_body(self, candidate: Candidate, job_role: JobRole) -> str:
-        skills_str = ", ".join((candidate.skills or [])[:3])
-        first_name = candidate.full_name.split()[0] if candidate.full_name else "there"
-        return f"""Hi {first_name},
-
-I came across your profile and was genuinely impressed by your background in {skills_str or 'software engineering'} at {candidate.current_company or 'your current company'}.
-
-We're building something exciting and are looking for a {job_role.title} to join our team. Given your experience with {skills_str or 'relevant technologies'}, I think you could make a real impact here.
-
-I'd love to have a quick 20-minute chat to share more about what we're working on and hear about what you're looking for next.
-
-Would you be open to connecting this week?
-
-Best regards,
-ARIA Recruitment Team
-"""
 
     async def approve_and_queue(self, message_id: str, db: AsyncSession) -> dict:
         result = await db.execute(

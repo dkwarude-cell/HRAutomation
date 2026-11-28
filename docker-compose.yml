@@ -61,6 +61,8 @@ services:
     ports: ["3000:3000"]
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+      # File change events don't cross Windows/macOS bind mounts: poll so edits hot-reload.
+      WATCHPACK_POLLING: "true"
     depends_on: [backend]
     volumes:
       - ./frontend:/app

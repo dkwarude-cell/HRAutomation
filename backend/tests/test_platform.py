@@ -54,3 +54,25 @@ class TestCors:
         r = await client.options("/api/v1/auth/login", headers={
             "Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
         assert "access-control-allow-origin" not in r.headers
+
+
+class TestSettingsEndpoints:
+    async def test_system_status_reports_integrations(self, auth_client):
+        r = await auth_client.get("/api/v1/dashboard/system")
+        assert r.status_code == 200
+        assert r.json()["ai_scoring"] is False          # no key in tests
+        assert set(r.json()) >= {"ai_scoring", "email_sending", "environment"}
+
+    async def test_update_profile(self, auth_client):
+        r = await auth_client.patch("/api/v1/auth/me", json={"full_name": "New Name", "company": "DW SYSTEMS"})
+        assert r.status_code == 200 and r.json()["company"] == "DW SYSTEMS"
+        assert (await auth_client.patch("/api/v1/auth/me", json={"full_name": "  "})).status_code == 422
+
+    async def test_weights_endpoint(self, auth_client, job_role, evaluation):
+        from unittest.mock import AsyncMock, patch
+        with patch("app.agents.evaluator.redis_service") as redis:
+            redis.get = AsyncMock(return_value=None)
+            r = await auth_client.get(f"/api/v1/jobs/{job_role.id}/weights")
+        body = r.json()
+        assert r.status_code == 200 and body["recalibrated"] is False and body["rejections"] == 0
+        assert abs(sum(body["weights"].values()) - 1) < 1e-6

@@ -5,7 +5,7 @@ import csv
 import io
 
 from fastapi import APIRouter, Depends, File, Query, HTTPException, Response, UploadFile
-from sqlalchemy import select, func, or_
+from sqlalchemy import Text, select, func, or_, true as sa_true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -99,9 +99,9 @@ async def list_candidates(
     if skills:
         skill_list = [s.strip() for s in skills.split(",") if s.strip()]
         for skill in skill_list:
-            query = query.where(
-                Candidate.skills.cast(type_=None).astext.ilike(f"%{skill}%")
-            )
+            # skills is a JSONB array; match a whole element, case-insensitively
+            safe = skill.replace("\\", "").replace("%", "").replace("_", r"\_").replace('"', "")
+            query = query.where(Candidate.skills.cast(Text).ilike(f'%"{safe}"%'))
 
     if min_exp is not None:
         query = query.where(Candidate.years_experience >= min_exp)
@@ -134,6 +134,23 @@ async def list_candidates(
         page_size=page_size,
         items=[CandidateResponse.model_validate(c) for c in candidates],
     )
+
+
+@router.get("/skills")
+async def skill_counts(
+    limit: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The most common skills in the recruiter's talent pool, with counts (for filters)."""
+    skill = func.jsonb_array_elements_text(Candidate.skills).table_valued("value").alias("skill")
+    rows = (await db.execute(
+        select(skill.c.value, func.count().label("n"))
+        .select_from(Candidate).join(skill, sa_true())
+        .where(candidate_scope(current_user.id))
+        .group_by(skill.c.value).order_by(func.count().desc(), skill.c.value).limit(limit)
+    )).all()
+    return [{"skill": r[0], "count": int(r[1])} for r in rows]
 
 
 @router.get("/{candidate_id}", response_model=CandidateResponse)

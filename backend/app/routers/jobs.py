@@ -246,3 +246,33 @@ async def match_now(
     await get_owned_job(db, job_id, current_user.id)
     background_tasks.add_task(_run_pipeline, str(job_id), True)
     return {"status": "started", "job_role_id": str(job_id)}
+
+
+@router.get("/{job_id}/weights")
+async def scoring_weights(
+    job_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """How the Evaluator currently weighs each dimension for this role, and how much
+    rejection feedback has shaped it (weights adapt after 10 rejections with reasons)."""
+    from app.agents.evaluator import DEFAULT_WEIGHTS, EvaluatorAgent
+    from app.models.evaluator_feedback import EvaluatorFeedback
+    await get_owned_job(db, job_id, current_user.id)
+    weights = await EvaluatorAgent()._load_weights(str(job_id))
+    rows = (await db.execute(
+        select(EvaluatorFeedback.dimension_scores).where(
+            EvaluatorFeedback.job_role_id == job_id, EvaluatorFeedback.feedback_type == "rejection")
+    )).scalars().all()
+    by_dimension: dict[str, int] = {}
+    for d in rows:
+        dim = (d or {}).get("flagged_dimension", "technical")
+        by_dimension[dim] = by_dimension.get(dim, 0) + 1
+    return {
+        "weights": weights,
+        "default": DEFAULT_WEIGHTS,
+        "recalibrated": any(abs(weights.get(k, 0) - v) > 1e-6 for k, v in DEFAULT_WEIGHTS.items()),
+        "rejections": len(rows),
+        "rejections_needed": 10,
+        "rejections_by_dimension": by_dimension,
+    }

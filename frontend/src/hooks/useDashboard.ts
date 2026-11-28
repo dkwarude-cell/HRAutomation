@@ -8,7 +8,7 @@ export interface Metrics {
   outreach_sent: number
   outreach_opened: number
   outreach_replied: number
-  avg_time_to_shortlist_hours: number
+  avg_time_to_shortlist_hours: number | null
   total_evaluations: number
   shortlisted_count: number
 }
