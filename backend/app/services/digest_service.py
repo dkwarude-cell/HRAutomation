@@ -26,7 +26,7 @@ class DigestService:
 
         # Fetch 7-day metrics
         try:
-            weekly_metrics = await analytics_service.get_weekly_metrics(recruiter_id, db)
+            weekly_metrics = await analytics_service.get_weekly_metrics(UUID(recruiter_id), db)
         except Exception as e:
             logger.error("digest_metrics_failed", recruiter_id=recruiter_id, error=str(e))
             weekly_metrics = {
@@ -39,7 +39,7 @@ class DigestService:
         # Fetch top candidates from shortlist
         top_candidates = []
         try:
-            shortlist = await analytics_service.get_shortlist(None, db, limit=5)
+            shortlist = await analytics_service.get_shortlist(UUID(recruiter_id), None, db, limit=5)
             top_candidates = [
                 {
                     "name": item.candidate_name,

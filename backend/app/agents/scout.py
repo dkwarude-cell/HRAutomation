@@ -60,8 +60,9 @@ class ScoutAgent(BaseAgent):
             pass
         return False
 
-    async def run(self, job_role_id: str, db: AsyncSession) -> dict:
-        if not await self.should_run(job_role_id):
+    async def run(self, job_role_id: str, db: AsyncSession, force: bool = False) -> dict:
+        """Match candidates to a role. `force` skips the cooldown (a recruiter asked to match now)."""
+        if not force and not await self.should_run(job_role_id):
             await self._log(db, job_role_id, "cooldown_skip", "skipped", "Within 2h cooldown window")
             return {"job_role_id": job_role_id, "status": "skipped", "reason": "cooldown"}
 
@@ -87,15 +88,17 @@ class ScoutAgent(BaseAgent):
                 await self._log(db, job_role_id, "embed_job", "error", str(e))
                 job_embedding = None
 
+            owner = job_role.recruiter_id   # only this recruiter's talent pool
             candidates_result = await db.execute(
-                select(Candidate).where(Candidate.embedding.is_(None)).limit(500)
+                select(Candidate).where(Candidate.owner_id == owner, Candidate.embedding.is_(None)).limit(500)
             )
             candidates_without_embedding = candidates_result.scalars().all()
 
             embedded_count = 0
             if candidates_without_embedding:
                 texts = [
-                    f"{c.full_name} {c.current_role or ''} {c.current_company or ''} {c.bio or ''} {' '.join(c.skills or [])}"
+                    f"{c.full_name} {c.current_role or ''} {c.current_company or ''} {c.bio or ''} "
+                    f"{' '.join(c.skills or [])} {(c.resume_text or '')[:2000]}"
                     for c in candidates_without_embedding
                 ]
                 try:
@@ -120,20 +123,21 @@ class ScoutAgent(BaseAgent):
                         SELECT id, full_name, 1-(embedding<=>CAST(:job_emb AS vector)) AS sim
                         FROM candidates
                         WHERE embedding IS NOT NULL
+                          AND owner_id = :owner
                           AND 1-(embedding<=>CAST(:job_emb AS vector)) > 0.3
                         ORDER BY sim DESC
                         LIMIT 200
                         """
                     )
-                    sim_result = await db.execute(sim_query, {"job_emb": emb_str})
+                    sim_result = await db.execute(sim_query, {"job_emb": emb_str, "owner": owner})
                     rows = sim_result.fetchall()
                     matched_ids = [str(row.id) for row in rows]
                 except Exception as e:
                     await self._log(db, job_role_id, "vector_search", "error", str(e))
-                    all_result = await db.execute(select(Candidate.id).limit(200))
+                    all_result = await db.execute(select(Candidate.id).where(Candidate.owner_id == owner).limit(200))
                     matched_ids = [str(row.id) for row in all_result.fetchall()]
             else:
-                all_result = await db.execute(select(Candidate.id).limit(200))
+                all_result = await db.execute(select(Candidate.id).where(Candidate.owner_id == owner).limit(200))
                 matched_ids = [str(row.id) for row in all_result.fetchall()]
 
             # Filter out already-evaluated candidates

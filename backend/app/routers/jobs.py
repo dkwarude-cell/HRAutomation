@@ -14,16 +14,17 @@ from app.models.user import User
 from app.schemas.job_role import JobRoleCreate, JobRoleResponse, JobRoleUpdate
 from app.schemas.evaluation import EvaluationSummary
 from app.auth import get_current_user
+from app.access import candidate_scope, get_owned_job
 from app.agents.orchestrator import orchestrator
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
-async def _run_pipeline(job_role_id: str):
+async def _run_pipeline(job_role_id: str, force: bool = False):
     from app.database import AsyncSessionLocal
     async with AsyncSessionLocal() as db:
         try:
-            await orchestrator.on_job_role_created(job_role_id, db)
+            await orchestrator.on_job_role_created(job_role_id, db, force=force)
             await db.commit()
         except Exception as e:
             await db.rollback()
@@ -141,6 +142,7 @@ async def preview_matches(
     skill_list = [s.strip() for s in skills.split(",") if s.strip()]
     from sqlalchemy import select as sa_select, func as sa_func
     query = sa_select(sa_func.count(Candidate.id)).where(
+        candidate_scope(current_user.id),
         Candidate.years_experience >= experience_min,
         Candidate.years_experience <= experience_max,
     )
@@ -150,11 +152,13 @@ async def preview_matches(
     if skill_list:
         for cand in (await db.execute(
             sa_select(Candidate).where(
+                candidate_scope(current_user.id),
                 Candidate.years_experience >= experience_min,
                 Candidate.years_experience <= experience_max,
             ).limit(1000)
         )).scalars().all():
-            if any(s in (cand.skills or []) for s in skill_list):
+            have = {str(x).lower() for x in (cand.skills or [])}
+            if any(s.lower() in have for s in skill_list):
                 matched += 1
     else:
         matched = total
@@ -203,6 +207,7 @@ async def get_shortlist(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await get_owned_job(db, job_id, current_user.id)
     result = await db.execute(
         select(Evaluation, Candidate)
         .join(Candidate, Evaluation.candidate_id == Candidate.id)
@@ -227,3 +232,17 @@ async def get_shortlist(
         )
         for ev, cand in rows
     ]
+
+
+@router.post("/{job_id}/match", status_code=202)
+async def match_now(
+    job_id: UUID,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Match and score the recruiter's candidates against this role now (e.g. right after
+    adding candidates), skipping Scout's cooldown. Runs in the background."""
+    await get_owned_job(db, job_id, current_user.id)
+    background_tasks.add_task(_run_pipeline, str(job_id), True)
+    return {"status": "started", "job_role_id": str(job_id)}

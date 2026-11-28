@@ -11,6 +11,7 @@ from app.models.job_role import JobRole
 from app.models.outreach import OutreachMessage
 from app.models.user import User
 from app.auth import get_current_user
+from app.access import candidate_scope, message_scope
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -73,6 +74,7 @@ async def global_search(
         result = await db.execute(
             select(Candidate)
             .where(
+                candidate_scope(current_user.id),
                 or_(
                     Candidate.full_name.ilike(pattern),
                     Candidate.current_company.ilike(pattern),
@@ -113,7 +115,7 @@ async def global_search(
         result = await db.execute(
             select(OutreachMessage, Candidate)
             .join(Candidate, OutreachMessage.candidate_id == Candidate.id)
-            .where(Candidate.full_name.ilike(pattern))
+            .where(message_scope(current_user.id), Candidate.full_name.ilike(pattern))
             .limit(5)
         )
         for msg, cand in result.all():

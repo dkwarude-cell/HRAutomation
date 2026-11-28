@@ -18,7 +18,8 @@ from app.agents.orchestrator import orchestrator
 from app.agents.scout import ScoutAgent
 from app.agents.evaluator import EvaluatorAgent
 from app.agents.predictor import PredictorAgent
-from app.auth import get_current_user
+from app.auth import get_current_user, verify_token
+from app.access import get_owned_job, log_scope
 from app.services.redis_service import redis_service
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -53,7 +54,7 @@ async def get_agent_status(
     for name in agent_names:
         logs_result = await db.execute(
             select(AgentLog)
-            .where(AgentLog.agent_name == name)
+            .where(AgentLog.agent_name == name, log_scope(current_user.id))
             .order_by(AgentLog.created_at.desc())
             .limit(50)
         )
@@ -82,6 +83,7 @@ async def run_scout(
 ):
     if not payload.job_role_id:
         raise HTTPException(status_code=400, detail="job_role_id is required")
+    await get_owned_job(db, UUID(payload.job_role_id), current_user.id)
     agent = ScoutAgent()
     result = await agent.run(payload.job_role_id, db)
     return result
@@ -95,6 +97,7 @@ async def run_evaluator(
 ):
     if not payload.job_role_id:
         raise HTTPException(status_code=400, detail="job_role_id is required")
+    await get_owned_job(db, UUID(payload.job_role_id), current_user.id)
     agent = EvaluatorAgent()
     result = await agent.run(payload.job_role_id, db)
     return result
@@ -122,7 +125,7 @@ async def get_agent_logs(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    query = select(AgentLog).order_by(AgentLog.created_at.desc()).limit(limit)
+    query = select(AgentLog).where(log_scope(current_user.id)).order_by(AgentLog.created_at.desc()).limit(min(limit, 200))
     if agent_name:
         query = query.where(AgentLog.agent_name == agent_name)
 
@@ -151,6 +154,9 @@ async def export_fine_tune_data(
 ):
     from fastapi.responses import Response
     from app.services.fine_tune_collector import fine_tune_collector
+    if current_user.role != "admin":
+        # The training file combines decisions from every account on this server.
+        raise HTTPException(status_code=403, detail="Only administrators can export training data")
     result = fine_tune_collector.export_training_data()
     if hasattr(result, "__await__"):
         result = await result
@@ -194,7 +200,13 @@ async def get_queue_stats(
 
 
 @router.websocket("/ws/agent-events")
-async def websocket_agent_events(websocket: WebSocket):
+async def websocket_agent_events(websocket: WebSocket, token: Optional[str] = None):
+    """Live feed of the caller's own agent events. Requires ?token=<access token>."""
+    try:
+        user_id = UUID(verify_token(token or "")["sub"])
+    except Exception:
+        await websocket.close(code=4401)   # not authenticated
+        return
     await websocket.accept()
     try:
         from app.database import AsyncSessionLocal
@@ -202,13 +214,13 @@ async def websocket_agent_events(websocket: WebSocket):
         while True:
             async with AsyncSessionLocal() as db:
                 result = await db.execute(
-                    select(func.count(AgentLog.id))
+                    select(func.count(AgentLog.id)).where(log_scope(user_id))
                 )
                 current_count = result.scalar() or 0
 
                 if current_count != last_log_count:
                     logs_result = await db.execute(
-                        select(AgentLog).order_by(AgentLog.created_at.desc()).limit(5)
+                        select(AgentLog).where(log_scope(user_id)).order_by(AgentLog.created_at.desc()).limit(5)
                     )
                     logs = logs_result.scalars().all()
                     for log in logs:
