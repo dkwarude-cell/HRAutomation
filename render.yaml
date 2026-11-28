@@ -1,0 +1,42 @@
+# Render Blueprint for the ARIA backend (free plan).
+# Database: a free Neon Postgres (pgvector) — paste its connection string as DATABASE_URL.
+# Frontend: deployed separately on Vercel.
+services:
+  - type: web
+    name: aria-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL          # Neon connection string, pasted as-is (converted automatically)
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: aria-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENVIRONMENT
+        value: production
+      - key: FRONTEND_URL
+        value: https://aria-recruitment.vercel.app
+      - key: EXTRA_CORS_ORIGINS
+        value: https://aria-recruitment.vercel.app
+      - key: OPENROUTER_API_KEY    # optional: AI scoring and drafting
+        sync: false
+      - key: SENDGRID_API_KEY      # optional: real email sending
+        sync: false
+      - key: FROM_EMAIL
+        sync: false
+
+  - type: keyvalue
+    name: aria-redis
+    plan: free
+    region: singapore
+    maxmemoryPolicy: noeviction
+    ipAllowList: []   # only reachable from services in this Render account
