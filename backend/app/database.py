@@ -5,13 +5,20 @@ from sqlalchemy.orm import declarative_base
 from sqlalchemy import text
 from app.config import settings
 
-async_engine = create_async_engine(
-    settings.database_url,
-    echo=settings.debug,
-    pool_pre_ping=True,
-    pool_size=10,
-    max_overflow=20,
-)
+def _engine_args(url: str) -> tuple[str, dict]:
+    """Connection pools such as PgBouncer (Neon's '-pooler' hosts) in transaction mode
+    can't keep prepared statements, so asyncpg's statement caches are turned off there:
+    asyncpg's own cache via connect_args, SQLAlchemy's via the URL parameter."""
+    options: dict = {"echo": settings.debug, "pool_pre_ping": True, "pool_size": 5, "max_overflow": 5}
+    if "-pooler." in url or "pgbouncer=true" in url:
+        options["connect_args"] = {"statement_cache_size": 0}
+        if "prepared_statement_cache_size" not in url:
+            url += ("&" if "?" in url else "?") + "prepared_statement_cache_size=0"
+    return url, options
+
+
+_url, _options = _engine_args(settings.database_url)
+async_engine = create_async_engine(_url, **_options)
 
 AsyncSessionLocal = async_sessionmaker(
     bind=async_engine,

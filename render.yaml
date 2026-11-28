@@ -6,7 +6,7 @@ services:
     name: aria-backend
     runtime: docker
     plan: free
-    region: singapore
+    region: ohio            # same region as the Neon database (AWS us-east-2)
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     healthCheckPath: /health
@@ -37,6 +37,6 @@ services:
   - type: keyvalue
     name: aria-redis
     plan: free
-    region: singapore
+    region: ohio            # same region as the Neon database (AWS us-east-2)
     maxmemoryPolicy: noeviction
     ipAllowList: []   # only reachable from services in this Render account
