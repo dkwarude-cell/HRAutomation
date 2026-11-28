@@ -13,7 +13,7 @@ class LLMService:
         self.api_key = settings.openrouter_api_key
         self.headers = {
             "Authorization": f"Bearer {self.api_key}",
-            "HTTP-Referer": "https://aria.redrob.io",
+            "HTTP-Referer": settings.frontend_url,
             "X-Title": "ARIA Recruitment Intelligence",
             "Content-Type": "application/json",
         }

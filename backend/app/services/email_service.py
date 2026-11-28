@@ -1,3 +1,4 @@
+import html
 import os
 from typing import Optional
 from datetime import datetime
@@ -15,12 +16,17 @@ class EmailService:
             try:
                 from sendgrid import SendGridAPIClient
                 self._client = SendGridAPIClient(api_key)
-                self._from_email = os.getenv("FROM_EMAIL", "noreply@aria.redrob.ai")
+                self._from_email = os.getenv("FROM_EMAIL", "noreply@aria.dev")
                 logger.info("email_service_initialized", provider="sendgrid")
             except ImportError:
                 logger.warning("email_service_unavailable", reason="sendgrid package not installed")
         else:
             logger.warning("email_service_unavailable", reason="SENDGRID_API_KEY not set")
+
+    @property
+    def configured(self) -> bool:
+        """True when a SendGrid client is ready, i.e. emails can really be sent."""
+        return self._client is not None
 
     async def send_email(self, to: str, subject: str, html_body: str) -> dict:
         """Send an email. Never raises — returns success/error dict."""
@@ -50,41 +56,20 @@ class EmailService:
         body: str,
         recruiter_name: str,
     ) -> dict:
-        """Send a branded outreach email to a candidate."""
-        html_body = f"""
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f9fafb; margin: 0; padding: 0; }}
-    .container {{ max-width: 600px; margin: 40px auto; background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }}
-    .header {{ background: linear-gradient(135deg, #7C3AED, #6D28D9); padding: 32px; text-align: center; }}
-    .header h1 {{ color: white; margin: 0; font-size: 22px; font-weight: 700; }}
-    .header p {{ color: rgba(255,255,255,0.8); margin: 4px 0 0; font-size: 13px; }}
-    .body {{ padding: 32px; color: #1f2937; line-height: 1.6; }}
-    .body p {{ margin: 0 0 16px; }}
-    .footer {{ background: #f3f4f6; padding: 20px 32px; text-align: center; color: #9ca3af; font-size: 12px; }}
-    .badge {{ display: inline-block; background: #EDE9FE; color: #7C3AED; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; margin-bottom: 16px; }}
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <h1>ARIA Recruitment Intelligence</h1>
-      <p>Powered by Redrob</p>
-    </div>
-    <div class="body">
-      <div class="badge">Personalized for You</div>
-      {body.replace(chr(10), '<br>')}
-    </div>
-    <div class="footer">
-      <p>This message was sent by {recruiter_name} via ARIA Recruitment Platform.</p>
-      <p>If you'd prefer not to receive these messages, you can unsubscribe at any time.</p>
-    </div>
+        """Send a recruiter's outreach as a plain, personal-looking email (no marketing
+        banner). The body is HTML-escaped; line breaks are preserved."""
+        paragraphs = "".join(
+            f"<p style=\"margin:0 0 14px\">{html.escape(p).replace(chr(10), '<br>')}</p>"
+            for p in body.strip().split(chr(10) * 2) if p.strip()
+        )
+        html_body = f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8"></head>
+<body style="margin:0;padding:24px;background:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.6;color:#1f2937">
+  <div style="max-width:600px">
+    {paragraphs}
+    <p style="margin:28px 0 0;font-size:12px;color:#9ca3af">Sent by {html.escape(recruiter_name)}. Not interested? Reply "no thanks" and you won't hear from us again.</p>
   </div>
-</body>
-</html>
+</body></html>
 """
         return await self.send_email(candidate_email, subject, html_body)
 
@@ -120,7 +105,7 @@ class EmailService:
       <p class="link-text">If the button doesn't work, paste this link into your browser:<br>{reset_link}</p>
       <p>If you didn't request this, you can safely ignore this email.</p>
     </div>
-    <div class="footer">ARIA Recruitment Intelligence — Powered by Redrob</div>
+    <div class="footer">ARIA by DW SYSTEMS</div>
   </div>
 </body>
 </html>
@@ -219,7 +204,7 @@ class EmailService:
       <a href="{os.getenv('FRONTEND_URL', 'http://localhost:3000')}/dashboard" class="cta">View Full Dashboard</a>
     </div>
     <div class="footer">
-      <p>ARIA Recruitment Intelligence — Powered by Redrob</p>
+      <p>ARIA by DW SYSTEMS</p>
       <p>You're receiving this because you're a recruiter on the ARIA platform.</p>
     </div>
   </div>

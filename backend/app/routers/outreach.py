@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.outreach import OutreachCampaign, OutreachMessage
 from app.models.user import User
-from app.schemas.outreach import CampaignCreate, CampaignResponse, MessageResponse
+from app.schemas.outreach import (CampaignCreate, CampaignResponse, MessageOutcome, MessageResponse,
+                                  MessageUpdate)
 from app.auth import get_current_user
 from app.agents.engager import EngagerAgent
 
@@ -133,15 +134,69 @@ async def approve_message(
     return MessageResponse.model_validate(message)
 
 
+@router.patch("/messages/{message_id}", response_model=MessageResponse)
+async def update_message(
+    message_id: UUID,
+    payload: MessageUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Edit a message's subject or body. Only possible before it has been sent."""
+    message = await db.get(OutreachMessage, message_id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+    if message.sent_at is not None:
+        raise HTTPException(status_code=409, detail="This message has already been sent and can't be edited")
+    if payload.body is not None and not payload.body.strip():
+        raise HTTPException(status_code=422, detail="The message body can't be empty")
+    if payload.subject is not None:
+        message.subject = payload.subject.strip()
+    if payload.body is not None:
+        message.body = payload.body.strip()
+    await db.flush()
+    await db.refresh(message)
+    return MessageResponse.model_validate(message)
+
+
+_SEND_ERRORS = {
+    "not_found": (404, "Message not found"),
+    "not_configured": (409, "Email sending isn't set up (SENDGRID_API_KEY). Copy the message, send it from your "
+                            "own email, then use 'Mark as sent'."),
+    "no_email": (422, "This candidate has no email address"),
+    "opted_out": (409, "This candidate opted out of contact"),
+    "send_failed": (502, "The email provider rejected the message"),
+}
+
+
 @router.patch("/messages/{message_id}/send", response_model=MessageResponse)
 async def send_message(
     message_id: UUID,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    await engager.simulate_send(str(message_id), db)
-    result = await db.execute(select(OutreachMessage).where(OutreachMessage.id == message_id))
-    message = result.scalar_one_or_none()
-    if not message:
+    """Send the message by email. Fails clearly instead of pretending when email isn't configured."""
+    result = await engager.send_message(str(message_id), db, recruiter_name=current_user.full_name)
+    if "error" in result:
+        code, detail = _SEND_ERRORS.get(result["error"], (500, "Sending failed"))
+        if result.get("detail"):
+            detail = f"{detail}: {result['detail']}"
+        raise HTTPException(status_code=code, detail=detail)
+    message = await db.get(OutreachMessage, message_id)
+    await db.refresh(message)
+    return MessageResponse.model_validate(message)
+
+
+@router.patch("/messages/{message_id}/outcome", response_model=MessageResponse)
+async def record_outcome(
+    message_id: UUID,
+    payload: MessageOutcome,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record what really happened: sent by hand, replied (interested or not), bounced, opted out."""
+    result = await engager.mark_outcome(str(message_id), payload.outcome, db, positive=payload.positive)
+    if result.get("error") == "not_found":
         raise HTTPException(status_code=404, detail="Message not found")
+    message = await db.get(OutreachMessage, message_id)
+    await db.refresh(message)
     return MessageResponse.model_validate(message)

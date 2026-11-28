@@ -51,7 +51,7 @@ export default function Sidebar() {
           </div>
           <div>
             <p className="text-text-primary font-bold text-lg leading-none tracking-tight">ARIA</p>
-            <p className="text-text-muted text-[10px] mt-0.5 tracking-widest uppercase">by Redrob</p>
+            <p className="text-text-muted text-[10px] mt-0.5 tracking-widest uppercase">by DW SYSTEMS</p>
           </div>
         </div>
       </div>
