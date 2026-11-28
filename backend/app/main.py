@@ -83,8 +83,8 @@ async def lifespan(app: FastAPI):
     configure_logging()
     struct_logger.info("aria_startup", env=settings.environment)
 
-    await init_db()
-    struct_logger.info("database_initialized")
+    outcome = await init_db()
+    struct_logger.info("database_initialized", migrations=outcome)
 
     if settings.seed_demo_data:
         async with AsyncSessionLocal() as db:

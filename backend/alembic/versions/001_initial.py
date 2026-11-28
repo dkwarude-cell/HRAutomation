@@ -52,7 +52,7 @@ def upgrade() -> None:
         sa.Column('last_active', sa.DateTime(timezone=True), nullable=True),
         sa.Column('status', sa.String(50), nullable=True, server_default='active'),
         sa.Column('source', sa.String(100), nullable=True, server_default='manual'),
-        sa.Column('embedding', sa.Column('embedding', sa.Text(), nullable=True)),
+        sa.Column('embedding', sa.Text(), nullable=True),  # replaced by vector(384) below
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()')),
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()')),
         sa.PrimaryKeyConstraint('id'),
