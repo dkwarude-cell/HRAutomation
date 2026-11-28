@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/lib/api'
+import { getToken } from '@/lib/auth'
 import AgentCard from '@/components/agents/AgentCard'
 import AgentLogTable from '@/components/agents/AgentLogTable'
 import { useAppStore } from '@/store/useAppStore'
@@ -45,7 +46,7 @@ export default function AgentsPage() {
 
   useEffect(() => {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1'
-    const wsUrl = apiUrl.replace('http', 'ws').replace('/api/v1', '') + '/api/v1/agents/ws/agent-events'
+    const wsUrl = apiUrl.replace('http', 'ws').replace('/api/v1', '') + '/api/v1/agents/ws/agent-events?token=' + encodeURIComponent(getToken() || '')
     try {
       const ws = new WebSocket(wsUrl)
       wsRef.current = ws

@@ -118,8 +118,8 @@ async def job_role(db_session, user) -> JobRole:
 
 
 @pytest_asyncio.fixture
-async def candidate(db_session) -> Candidate:
-    c = Candidate(id=uuid.uuid4(), full_name="Alice Engineer", email=f"alice_{uuid.uuid4().hex[:6]}@example.com",
+async def candidate(db_session, user) -> Candidate:
+    c = Candidate(id=uuid.uuid4(), owner_id=user.id, full_name="Alice Engineer", email=f"alice_{uuid.uuid4().hex[:6]}@example.com",
                   current_role="Senior Software Engineer", current_company="TechCorp", years_experience=6.0,
                   skills=["Python", "React", "AWS", "PostgreSQL", "Docker"],
                   bio="Full-stack engineer working on distributed systems.",

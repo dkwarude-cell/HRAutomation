@@ -63,7 +63,7 @@ class PDFService:
         ]
 
         # Funnel stats
-        total_candidates = await db.scalar(select(func.count(Candidate.id)))
+        total_candidates = await db.scalar(select(func.count(Candidate.id)).where(Candidate.owner_id == UUID(recruiter_id)))
         total_evaluated = await db.scalar(
             select(func.count(Evaluation.id)).where(Evaluation.job_role_id == UUID(job_role_id))
         )

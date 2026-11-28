@@ -140,7 +140,8 @@ class EvaluatorAgent(BaseAgent):
 
         candidate_ids = await redis_service.pop_from_queue(queue_key, 100)
         if not candidate_ids:
-            all_result = await db.execute(select(Candidate.id).limit(50))
+            all_result = await db.execute(
+                select(Candidate.id).where(Candidate.owner_id == job_role.recruiter_id).limit(50))
             candidate_ids = [str(row.id) for row in all_result.fetchall()]
 
         evaluated = 0
@@ -153,7 +154,7 @@ class EvaluatorAgent(BaseAgent):
         for batch_idx, batch in enumerate(batches):
             # 1) Load the batch with one query. An AsyncSession must never be used by
             #    concurrent tasks, so all database work stays sequential.
-            candidates = await self._load_candidates(batch, db)
+            candidates = await self._load_candidates(batch, db, owner_id=job_role.recruiter_id)
 
             # 2) Score concurrently. Scoring makes LLM calls only, no database access.
             scored = await asyncio.gather(
@@ -261,7 +262,7 @@ class EvaluatorAgent(BaseAgent):
             "_source": "fallback",
         }
 
-    async def _load_candidates(self, candidate_ids: list, db: AsyncSession) -> list:
+    async def _load_candidates(self, candidate_ids: list, db: AsyncSession, owner_id=None) -> list:
         ids = []
         for cid in candidate_ids:
             try:
@@ -270,7 +271,10 @@ class EvaluatorAgent(BaseAgent):
                 await self.log_error(f"skipping invalid candidate id in queue: {cid!r}")
         if not ids:
             return []
-        result = await db.execute(select(Candidate).where(Candidate.id.in_(ids)))
+        query = select(Candidate).where(Candidate.id.in_(ids))
+        if owner_id is not None:
+            query = query.where(Candidate.owner_id == owner_id)   # never score another account's candidates
+        result = await db.execute(query)
         by_id = {c.id: c for c in result.scalars().all()}
         return [by_id[i] for i in ids if i in by_id]   # keep queue order, drop deleted
 
@@ -292,7 +296,7 @@ class EvaluatorAgent(BaseAgent):
 
     async def _evaluate_candidate(self, candidate_id: str, job_role: JobRole, weights: dict, db: AsyncSession) -> dict:
         """Evaluate a single candidate (load, score, save). Used outside batch runs."""
-        candidates = await self._load_candidates([candidate_id], db)
+        candidates = await self._load_candidates([candidate_id], db, owner_id=job_role.recruiter_id)
         if not candidates:
             return {}
         scored = await self._score_candidate(candidates[0], job_role)

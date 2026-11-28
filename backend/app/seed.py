@@ -141,6 +141,7 @@ async def run_if_empty(db: AsyncSession):
         activity = random.uniform(40, 90)
         last_active = now - timedelta(days=random.randint(0, 30))
         candidate = Candidate(
+            owner_id=demo_user.id,
             full_name=name,
             email=f"{name.lower().replace(' ', '.')}@example.com",
             current_role=role,

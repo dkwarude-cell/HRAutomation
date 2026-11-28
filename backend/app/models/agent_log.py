@@ -12,6 +12,7 @@ class AgentLog(Base):
     agent_name = Column(String(100), nullable=False)
     action = Column(String(255), nullable=False)
     status = Column(String(50), default="success")
+    recruiter_id = Column(UUID(as_uuid=True), nullable=True, index=True)  # account the entry belongs to
     job_role_id = Column(UUID(as_uuid=True), nullable=True)
     candidate_id = Column(UUID(as_uuid=True), nullable=True)
     details = Column(JSONB, default=dict)
