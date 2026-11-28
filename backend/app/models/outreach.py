@@ -34,6 +34,7 @@ class OutreachMessage(Base):
     subject = Column(String(500), nullable=True)
     body = Column(Text, nullable=False)
     personalization_notes = Column(JSONB, default=dict)
+    ab_variant = Column(String(1), nullable=True)  # "A" or "B"; added in migration 002
     status = Column(String(50), default="draft")
     scheduled_at = Column(DateTime(timezone=True), nullable=True)
     sent_at = Column(DateTime(timezone=True), nullable=True)

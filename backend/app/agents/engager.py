@@ -115,14 +115,10 @@ class EngagerAgent(BaseAgent):
                 "top_skills": (candidate.skills or [])[:3],
                 "ab_variant": variant,
             },
+            ab_variant=variant,
             status="draft",
             scheduled_at=send_time,
         )
-        # ab_variant column added in migration 002_phase2
-        try:
-            setattr(message, "ab_variant", variant)
-        except Exception:
-            pass
         db.add(message)
         await db.flush()
 

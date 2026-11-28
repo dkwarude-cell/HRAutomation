@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base
 from sqlalchemy import text
@@ -34,11 +36,43 @@ async def get_db():
             await session.close()
 
 
-async def init_db():
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_MIGRATION_LOCK_ID = 727274  # pg_advisory_lock key: one migrator at a time
+# Revision whose tables match what Base.metadata.create_all used to build.
+_LEGACY_BASELINE = "002"
+
+
+def _alembic_config(connection):
+    from alembic.config import Config
+
+    cfg = Config(os.path.join(_BACKEND_DIR, "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(_BACKEND_DIR, "alembic"))
+    cfg.attributes["connection"] = connection
+    cfg.attributes["configure_logger"] = False  # keep the app's logging setup
+    return cfg
+
+
+def _run_migrations(connection) -> str:
+    """Bring the schema to the latest migration. Returns what was done."""
+    from alembic import command
+    from sqlalchemy import inspect
+
+    tables = set(inspect(connection).get_table_names())
+    cfg = _alembic_config(connection)
+    if "alembic_version" not in tables and "users" in tables:
+        # Created by the old create_all startup code: record it as the matching
+        # baseline, then let later migrations add what create_all never built.
+        command.stamp(cfg, _LEGACY_BASELINE)
+        command.upgrade(cfg, "head")
+        return f"legacy database stamped at {_LEGACY_BASELINE} and upgraded to head"
+    command.upgrade(cfg, "head")
+    return "upgraded to head"
+
+
+async def init_db() -> str:
+    """Create or upgrade the schema with Alembic migrations (not create_all, which
+    never alters existing tables)."""
     async with async_engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        from app.models import (  # noqa: F401
-            User, Candidate, JobRole, Evaluation,
-            OutreachCampaign, OutreachMessage, AgentLog, Prediction
-        )
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _MIGRATION_LOCK_ID})
+        return await conn.run_sync(_run_migrations)
