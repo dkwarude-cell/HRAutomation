@@ -14,7 +14,7 @@ Last updated: 29 November 2026. Companion files: [REMAINING.md](REMAINING.md) (w
 | Tests | Backend 96/96 passing (real Postgres). Frontend type check clean |
 | Local app | Runs with Docker at http://localhost:3000 (API :8000, DB :5433) |
 | Frontend hosting | **Live on Vercel**: https://aria-recruitment.vercel.app (project `aria-recruitment`, account `deepakwarude`) — needs a public backend to work for anyone but the owner's PC |
-| Backend hosting | **In progress**: Render (free web service + free Key Value) with Neon (free Postgres) |
+| Backend hosting | **In progress**: Neon database created and migrated (schema 006, pgvector 0.8.7, region AWS us-east-2). Render service next (region Ohio) |
 
 ---
 
@@ -25,18 +25,19 @@ Chosen because it is free: Railway's free plan ($1/month of usage) is too small 
 | Piece | Host | Free-tier limits that matter | Status |
 |---|---|---|---|
 | Frontend (Next.js) | Vercel | — | Done |
-| Backend (FastAPI + agents) | Render web service, `free`, Singapore | 512 MB RAM, 0.1 CPU, sleeps after 15 min idle (first request wakes it, ~1 min) | Blueprint ready (`render.yaml`) |
-| Redis (queues, cooldowns) | Render Key Value, `free` | 25 MB, not persistent (fine: only queues/caches) | In blueprint |
-| Database | Neon Postgres, free | 1 GB, pgvector included, no expiry (Render's free Postgres expires after 30 days) | Owner to create |
+| Backend (FastAPI + agents) | Render web service, `free`, Ohio (next to the database) | 512 MB RAM, 0.1 CPU, sleeps after 15 min idle (first request wakes it, ~1 min) | Blueprint ready (`render.yaml`) |
+| Redis (queues, cooldowns) | Render Key Value, `free`, Ohio | 25 MB, not persistent (fine: only queues/caches) | In blueprint |
+| Database | Neon Postgres, free, AWS us-east-2 (pooled endpoint) | 1 GB, pgvector included, no expiry (Render's free Postgres expires after 30 days) | Done: migrated and verified |
 
 **Changes made so the backend fits the free plan** (branch `deploy/render`):
 - Embeddings moved from sentence-transformers/PyTorch to **fastembed** (same model `all-MiniLM-L6-v2`; vectors identical, cosine 1.0, so existing data stays valid). Memory ~277 MB total (was ~470 MB for the model alone); image 1.44 GB (was 2.6 GB). Model baked into the image at `/opt/models`.
 - Container listens on `$PORT` (Render) or 8000.
 - `DATABASE_URL` accepts provider strings as-is (`postgresql://…?sslmode=require&channel_binding=require` → `postgresql+asyncpg://…?ssl=require`).
 - `EXTRA_CORS_ORIGINS` allows the Vercel URL.
+- Pooled Postgres endpoints (`-pooler`, PgBouncer) are detected and asyncpg statement caching is disabled for them.
 
 **Owner steps (no keys go in chat):**
-1. Neon: sign up at https://neon.com → create project `aria` (region: AWS Asia Pacific, Singapore) → copy the connection string.
+1. ~~Neon: create project and copy the connection string~~ Done. **Reset the Neon password after deployment** (it was shared in chat), then update `DATABASE_URL` in Render.
 2. Render: sign up at https://render.com (GitHub login) → **New → Blueprint** → repo `dkwarude-cell/HRAutomation`, branch `main` → paste the Neon string into `DATABASE_URL` → Apply.
 3. Tell Claude the Render service URL (e.g. `https://aria-backend-xxxx.onrender.com`) — that URL is not a secret.
 
