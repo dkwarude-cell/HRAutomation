@@ -1,172 +1,180 @@
-import asyncio
+﻿"""Test fixtures: a real PostgreSQL (with pgvector) database built by the Alembic
+migrations, one rolled-back transaction per test, and factory fixtures that insert
+rows in foreign-key order.
+
+Run inside the backend container (see README, "Running the tests"):
+    docker compose run --rm backend sh -c "pip install -q -r requirements-dev.txt && pytest"
+"""
+import os
 import uuid
-from datetime import datetime, timezone
 from typing import AsyncGenerator
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-import pytest_asyncio
-from httpx import AsyncClient, ASGITransport
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+# Configure the app for tests BEFORE any app module is imported: app.config and
+# app.database read these at import time.
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql+asyncpg://aria_user:aria_secret@postgres:5432/aria_test"
+)
+if "test" not in TEST_DATABASE_URL.rsplit("/", 1)[-1]:
+    raise RuntimeError(f"Refusing to run tests against a database not named *test*: {TEST_DATABASE_URL}")
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://redis:6379/15")
+os.environ["OPENROUTER_API_KEY"] = ""
+os.environ["ENVIRONMENT"] = "test"
+os.environ["JWT_SECRET"] = "test-secret-" + "x" * 40
+os.environ["SEED_DEMO_DATA"] = "false"
 
-from app.database import Base, get_db
-from app.models.user import User
-from app.models.candidate import Candidate
-from app.models.job_role import JobRole
-from app.models.evaluation import Evaluation
+import asyncpg  # noqa: E402
+import pytest  # noqa: E402
+import pytest_asyncio  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
-TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
-
-
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
+from app.database import async_engine, get_db, init_db  # noqa: E402
+from app.models.candidate import Candidate  # noqa: E402
+from app.models.evaluation import Evaluation  # noqa: E402
+from app.models.job_role import JobRole  # noqa: E402
+from app.models.user import User  # noqa: E402
 
 
-@pytest_asyncio.fixture(scope="session")
-async def engine():
-    engine = create_async_engine(TEST_DB_URL, echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    yield engine
-    await engine.dispose()
+def pytest_collection_modifyitems(items):
+    """Run every async test on the session event loop, the one the database engine's
+    connections belong to."""
+    session_loop = pytest.mark.asyncio(loop_scope="session")
+    for item in items:
+        if pytest_asyncio.is_async_test(item):
+            item.add_marker(session_loop, append=False)
+
+
+async def _ensure_database():
+    """Create the test database if it does not exist yet."""
+    url = TEST_DATABASE_URL.replace("+asyncpg", "")
+    base, name = url.rsplit("/", 1)
+    conn = await asyncpg.connect(f"{base}/postgres")
+    try:
+        if not await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", name):
+            await conn.execute(f'CREATE DATABASE "{name}"')
+    finally:
+        await conn.close()
+
+
+@pytest_asyncio.fixture(scope="session", autouse=True)
+async def database():
+    """Fresh schema for the whole run, built by the real migrations."""
+    await _ensure_database()
+    async with async_engine.begin() as conn:
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+    outcome = await init_db()
+    yield outcome
+    await async_engine.dispose()
 
 
 @pytest_asyncio.fixture
-async def db_session(engine) -> AsyncGenerator[AsyncSession, None]:
-    """Async SQLite in-memory session for testing."""
-    TestSessionLocal = async_sessionmaker(
-        bind=engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    )
-    async with TestSessionLocal() as session:
-        yield session
-        await session.rollback()
+async def db_session(database) -> AsyncGenerator[AsyncSession, None]:
+    """A session inside a transaction that is rolled back after the test. Code under
+    test may call commit(): it only releases a savepoint."""
+    async with async_engine.connect() as conn:
+        trans = await conn.begin()
+        session = AsyncSession(bind=conn, expire_on_commit=False,
+                               join_transaction_mode="create_savepoint")
+        try:
+            yield session
+        finally:
+            await session.close()
+            await trans.rollback()
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limits():
+    from app.middleware.rate_limit import limiter
+    limiter.reset()
+    yield
+
+
+# ---------------------------------------------------------------------------- data
+
+@pytest_asyncio.fixture
+async def user(db_session) -> User:
+    u = User(id=uuid.uuid4(), email=f"recruiter_{uuid.uuid4().hex[:8]}@example.com",
+             hashed_password="$2b$12$notarealhash", full_name="Test Recruiter",
+             company="ARIA Test Inc", role="recruiter", is_active=True)
+    db_session.add(u)
+    await db_session.flush()
+    return u
+
+
+@pytest_asyncio.fixture
+async def job_role(db_session, user) -> JobRole:
+    j = JobRole(id=uuid.uuid4(), recruiter_id=user.id, title="Senior Full Stack Engineer",
+                department="Engineering", location="Remote",
+                description="Senior full stack engineer for our platform team.",
+                required_skills=["Python", "React", "AWS"], nice_to_have_skills=["Kubernetes", "Go"],
+                min_experience=4.0, max_experience=10.0, status="active")
+    db_session.add(j)
+    await db_session.flush()
+    return j
+
+
+@pytest_asyncio.fixture
+async def candidate(db_session) -> Candidate:
+    c = Candidate(id=uuid.uuid4(), full_name="Alice Engineer", email=f"alice_{uuid.uuid4().hex[:6]}@example.com",
+                  current_role="Senior Software Engineer", current_company="TechCorp", years_experience=6.0,
+                  skills=["Python", "React", "AWS", "PostgreSQL", "Docker"],
+                  bio="Full-stack engineer working on distributed systems.",
+                  assessment_score=82.0, activity_score=75.0, embedding=None)
+    db_session.add(c)
+    await db_session.flush()
+    return c
+
+
+@pytest_asyncio.fixture
+async def evaluation(db_session, candidate, job_role) -> Evaluation:
+    e = Evaluation(id=uuid.uuid4(), candidate_id=candidate.id, job_role_id=job_role.id,
+                   overall_score=84.5, technical_score=85.0, experience_score=80.0, culture_score=75.0,
+                   assessment_score=82.0, availability_score=90.0, similarity_score=0.78,
+                   llm_summary="Strong Python/React experience.", llm_recommendation="Interview.",
+                   status="shortlisted",
+                   dimension_breakdown={"technical": 85.0, "experience": 80.0, "culture": 75.0,
+                                        "assessment": 82.0, "availability": 90.0})
+    db_session.add(e)
+    await db_session.flush()
+    return e
 
 
 @pytest.fixture
-def mock_llm_service(mocker):
-    """Mock LLM service returning valid JSON score response."""
-    mock = mocker.patch("app.services.llm_service.llm_service")
-    mock.chat_completion = AsyncMock(return_value={
-        "choices": [{
-            "message": {
-                "content": '{"technical_score": 85, "experience_score": 80, "culture_score": 75, "assessment_score": 78, "availability_score": 90, "summary": "Strong candidate", "recommendation": "Highly recommended"}'
-            }
-        }]
-    })
+def mock_llm_service():
+    """Stand-in for llm_service returning fixed evaluator scores."""
+    mock = MagicMock()
+    mock.configured = True
+    mock.chat_completion = AsyncMock(return_value="{}")
     mock.parse_json_response = MagicMock(return_value={
-        "technical_score": 85,
-        "experience_score": 80,
-        "culture_score": 75,
-        "assessment_score": 78,
-        "availability_score": 90,
-        "summary": "Strong candidate",
-        "recommendation": "Highly recommended",
+        "technical_score": 85, "experience_score": 80, "culture_score": 75,
+        "assessment_score": 78, "availability_score": 90,
+        "summary": "Strong candidate", "recommendation": "Highly recommended",
     })
     return mock
 
 
-@pytest.fixture
-def mock_user() -> User:
-    """A mock User instance."""
-    user = User(
-        id=uuid.uuid4(),
-        email="test@aria.ai",
-        hashed_password="$2b$12$hashed_password_here",
-        full_name="Test Recruiter",
-        company="ARIA Test Inc",
-        role="recruiter",
-        is_active=True,
-    )
-    return user
-
-
-@pytest.fixture
-def mock_candidate() -> Candidate:
-    """A mock Candidate instance with skills."""
-    return Candidate(
-        id=uuid.uuid4(),
-        full_name="Alice Engineer",
-        email="alice@example.com",
-        current_role="Senior Software Engineer",
-        current_company="TechCorp",
-        years_experience=6.0,
-        skills=["Python", "React", "AWS", "PostgreSQL", "Docker"],
-        bio="Experienced full-stack engineer passionate about distributed systems.",
-        assessment_score=82.0,
-        activity_score=75.0,
-        embedding=None,
-    )
-
-
-@pytest.fixture
-def mock_job_role(mock_user) -> JobRole:
-    """A mock JobRole instance."""
-    return JobRole(
-        id=uuid.uuid4(),
-        recruiter_id=mock_user.id,
-        title="Senior Full Stack Engineer",
-        department="Engineering",
-        location="Remote",
-        description="We're looking for a senior full stack engineer to join our platform team.",
-        required_skills=["Python", "React", "AWS"],
-        nice_to_have_skills=["Kubernetes", "Go"],
-        min_experience=4.0,
-        max_experience=10.0,
-        status="active",
-    )
-
-
-@pytest.fixture
-def mock_evaluation(mock_candidate, mock_job_role) -> Evaluation:
-    """A mock Evaluation instance with scores."""
-    return Evaluation(
-        id=uuid.uuid4(),
-        candidate_id=mock_candidate.id,
-        job_role_id=mock_job_role.id,
-        overall_score=84.5,
-        technical_score=85.0,
-        experience_score=80.0,
-        culture_score=75.0,
-        assessment_score=82.0,
-        availability_score=90.0,
-        similarity_score=0.78,
-        llm_summary="Strong candidate with relevant Python/React experience.",
-        llm_recommendation="Highly recommended for senior role.",
-        status="shortlisted",
-        dimension_breakdown={
-            "technical": 85.0,
-            "experience": 80.0,
-            "culture": 75.0,
-            "assessment": 82.0,
-            "availability": 90.0,
-        },
-    )
-
+# ---------------------------------------------------------------------------- HTTP
 
 @pytest_asyncio.fixture
-async def auth_client(db_session, mock_user) -> AsyncGenerator[AsyncClient, None]:
-    """HTTP client with auth header for demo user."""
+async def client(db_session) -> AsyncGenerator[AsyncClient, None]:
+    """Unauthenticated client whose requests use the test transaction."""
     from app.main import app
-    from app.auth import create_access_token
 
-    # Override the DB dependency
     async def override_get_db():
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
-
-    token = create_access_token({"sub": str(mock_user.id)})
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://testserver",
-        headers={"Authorization": f"Bearer {token}"},
-    ) as client:
-        yield client
-
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as c:
+        yield c
     app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def auth_client(client, user) -> AsyncClient:
+    from app.auth import create_access_token
+    client.headers["Authorization"] = f"Bearer {create_access_token({'sub': str(user.id)})}"
+    return client
