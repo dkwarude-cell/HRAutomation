@@ -24,6 +24,7 @@ class Candidate(Base):
     years_experience = Column(Float, default=0)
     skills = Column(JSONB, default=list)
     bio = Column(Text, nullable=True)
+    resume_text = Column(Text, nullable=True)  # full text of an uploaded CV
     linkedin_url = Column(String(500), nullable=True)
     github_url = Column(String(500), nullable=True)
     portfolio_url = Column(String(500), nullable=True)

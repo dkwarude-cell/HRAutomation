@@ -60,8 +60,9 @@ class ScoutAgent(BaseAgent):
             pass
         return False
 
-    async def run(self, job_role_id: str, db: AsyncSession) -> dict:
-        if not await self.should_run(job_role_id):
+    async def run(self, job_role_id: str, db: AsyncSession, force: bool = False) -> dict:
+        """Match candidates to a role. `force` skips the cooldown (a recruiter asked to match now)."""
+        if not force and not await self.should_run(job_role_id):
             await self._log(db, job_role_id, "cooldown_skip", "skipped", "Within 2h cooldown window")
             return {"job_role_id": job_role_id, "status": "skipped", "reason": "cooldown"}
 
@@ -96,7 +97,8 @@ class ScoutAgent(BaseAgent):
             embedded_count = 0
             if candidates_without_embedding:
                 texts = [
-                    f"{c.full_name} {c.current_role or ''} {c.current_company or ''} {c.bio or ''} {' '.join(c.skills or [])}"
+                    f"{c.full_name} {c.current_role or ''} {c.current_company or ''} {c.bio or ''} "
+                    f"{' '.join(c.skills or [])} {(c.resume_text or '')[:2000]}"
                     for c in candidates_without_embedding
                 ]
                 try:

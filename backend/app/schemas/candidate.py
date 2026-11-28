@@ -33,6 +33,7 @@ class CandidateResponse(BaseModel):
     years_experience: float
     skills: List[str]
     bio: Optional[str] = None
+    resume_text: Optional[str] = None
     linkedin_url: Optional[str] = None
     github_url: Optional[str] = None
     assessment_score: float
@@ -50,3 +51,37 @@ class CandidateList(BaseModel):
     page: int
     page_size: int
     items: List[CandidateResponse]
+
+
+class CandidateUpdate(BaseModel):
+    """Correct any field of a candidate (e.g. after a CV was parsed)."""
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+    current_company: Optional[str] = None
+    current_role: Optional[str] = None
+    years_experience: Optional[float] = None
+    skills: Optional[List[str]] = None
+    bio: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    github_url: Optional[str] = None
+    assessment_score: Optional[float] = None
+
+
+class ImportRowIssue(BaseModel):
+    row: int
+    reason: str
+
+
+class CandidateImportResult(BaseModel):
+    created: int
+    skipped: List[ImportRowIssue]
+
+
+class CVUploadResult(BaseModel):
+    file: str
+    status: str                       # created | duplicate | error
+    candidate_id: Optional[str] = None
+    full_name: Optional[str] = None
+    message: Optional[str] = None

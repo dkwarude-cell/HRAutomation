@@ -20,11 +20,11 @@ from app.agents.orchestrator import orchestrator
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
-async def _run_pipeline(job_role_id: str):
+async def _run_pipeline(job_role_id: str, force: bool = False):
     from app.database import AsyncSessionLocal
     async with AsyncSessionLocal() as db:
         try:
-            await orchestrator.on_job_role_created(job_role_id, db)
+            await orchestrator.on_job_role_created(job_role_id, db, force=force)
             await db.commit()
         except Exception as e:
             await db.rollback()
@@ -232,3 +232,17 @@ async def get_shortlist(
         )
         for ev, cand in rows
     ]
+
+
+@router.post("/{job_id}/match", status_code=202)
+async def match_now(
+    job_id: UUID,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Match and score the recruiter's candidates against this role now (e.g. right after
+    adding candidates), skipping Scout's cooldown. Runs in the background."""
+    await get_owned_job(db, job_id, current_user.id)
+    background_tasks.add_task(_run_pipeline, str(job_id), True)
+    return {"status": "started", "job_role_id": str(job_id)}

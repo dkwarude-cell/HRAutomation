@@ -331,6 +331,7 @@ Current Company: {candidate.current_company or 'N/A'}
 Years Experience: {candidate.years_experience}
 Skills: {', '.join(candidate_skills)}
 Bio: {candidate.bio or 'N/A'}
+CV text (excerpt): {(candidate.resume_text or 'not provided')[:6000]}
 Assessment Score: {candidate.assessment_score}
 Skill Overlap: {skill_overlap_pct:.1f}%
 
