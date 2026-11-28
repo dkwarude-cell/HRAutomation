@@ -3,7 +3,9 @@ import secrets
 from functools import lru_cache
 from typing import Optional
 
-from pydantic import model_validator
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 # Secret that used to be hard-coded (and is visible in the public repository history).
@@ -52,6 +54,31 @@ class Settings(BaseSettings):
         env_file = ".env"
         env_file_encoding = "utf-8"
         extra = "ignore"
+
+    @field_validator("database_url")
+    @classmethod
+    def _asyncpg_url(cls, url: str) -> str:
+        """Accept connection strings as hosted providers (Neon, Render, Supabase) give them:
+        postgres:// or postgresql:// with sslmode/channel_binding. Convert to the asyncpg
+        driver form the app uses (postgresql+asyncpg://, ssl=require)."""
+        url = (url or "").strip()
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                url = "postgresql+asyncpg://" + url[len(prefix):]
+                break
+        parts = urlsplit(url)
+        if not parts.query:
+            return url
+        params = []
+        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+            if key == "sslmode":
+                if value in ("require", "verify-ca", "verify-full", "prefer"):
+                    params.append(("ssl", "require"))
+            elif key in ("channel_binding", "options"):
+                continue  # not understood by asyncpg
+            else:
+                params.append((key, value))
+        return urlunsplit(parts._replace(query=urlencode(params)))
 
     @model_validator(mode="after")
     def _check_jwt_secret(self):

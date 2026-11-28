@@ -76,3 +76,15 @@ class TestSettingsEndpoints:
         body = r.json()
         assert r.status_code == 200 and body["recalibrated"] is False and body["rejections"] == 0
         assert abs(sum(body["weights"].values()) - 1) < 1e-6
+
+
+class TestDatabaseUrl:
+    @pytest.mark.parametrize("given,expected", [
+        ("postgresql://u:p@ep-x.neon.tech/neondb?sslmode=require&channel_binding=require",
+         "postgresql+asyncpg://u:p@ep-x.neon.tech/neondb?ssl=require"),
+        ("postgres://u:p@host:5432/db", "postgresql+asyncpg://u:p@host:5432/db"),
+        ("postgresql+asyncpg://aria_user:aria_secret@postgres:5432/aria_db",
+         "postgresql+asyncpg://aria_user:aria_secret@postgres:5432/aria_db"),
+    ])
+    def test_hosted_urls_are_converted(self, given, expected):
+        assert Settings(database_url=given, jwt_secret="k" * 40, _env_file=None).database_url == expected
