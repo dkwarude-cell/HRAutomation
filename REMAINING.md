@@ -24,31 +24,16 @@ and covered by the backend test suite (93 tests, all passing).
 
 ---
 
-## 1. Deployment (next step)
+## 1. Deployment — done (29 Nov 2026)
 
-Vercel can host only the **frontend**. The backend needs a container host plus Postgres (pgvector) and Redis.
+Live: frontend https://aria-recruitment.vercel.app (Vercel) → backend https://aria-backend-fwdo.onrender.com (Render free, Ohio) → Neon Postgres + Render Key Value. Verified end to end. Details in [CONTEXT.md](CONTEXT.md).
 
-| Piece | Plan |
-|---|---|
-| Frontend (Next.js) | Vercel |
-| Backend (FastAPI, agents, embedding model) | Railway, from `backend/Dockerfile` |
-| Database + Redis | Railway Postgres (with pgvector) and Redis add-ons |
-
-**Owner action needed:** create accounts and log in on this PC, then reply "logged in":
-
-```
-npm i -g vercel @railway/cli
-vercel login
-railway login
-```
-
-**Technical work during deployment:**
-- [ ] Production frontend: `next build` + `next start` (the compose file runs the dev server)
-- [ ] Production backend: no `--reload`; set `ENVIRONMENT=production`, a new `JWT_SECRET`, `FRONTEND_URL`, `EXTRA_CORS_ORIGINS=<vercel url>`
-- [ ] Set `NEXT_PUBLIC_API_URL` on Vercel to the Railway backend URL
-- [ ] Confirm the 2.6 GB backend image fits the Railway plan, or pre-download the embedding model at build time
-- [ ] Optional keys: `OPENROUTER_API_KEY` (AI scoring), `SENDGRID_API_KEY` + `FROM_EMAIL` (sending)
-- [ ] Point the backup job at the managed database, or rely on Railway backups
+Still open:
+- [ ] **Owner:** revoke the Render API key and reset the Neon password (both were shared in chat), then update `DATABASE_URL` in Render
+- [ ] Optional keys in Render: `OPENROUTER_API_KEY` (AI scoring), `SENDGRID_API_KEY` + `FROM_EMAIL` (sending)
+- [ ] Free Render sleeps after 15 min idle (first request ~30–60 s; scheduled agents only run while awake). Upgrade to a paid instance or add an uptime ping for always-on
+- [ ] Set `NEXT_PUBLIC_API_URL` for Vercel *preview* deployments too (only production is set)
+- [ ] Backups: rely on Neon's point-in-time restore (free plan keeps a short history) or schedule a `pg_dump`
 
 ## 2. Security
 

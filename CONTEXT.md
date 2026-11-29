@@ -10,11 +10,11 @@ Last updated: 29 November 2026. Companion files: [REMAINING.md](REMAINING.md) (w
 
 | Area | Status |
 |---|---|
-| Code | `main` = latest release (real-data overhaul, account isolation, UI redesign). Deployment work on `deploy/render` |
+| Code | `main` = latest release (real-data overhaul, account isolation, UI redesign, free-tier deployment) |
 | Tests | Backend 96/96 passing (real Postgres). Frontend type check clean |
 | Local app | Runs with Docker at http://localhost:3000 (API :8000, DB :5433) |
-| Frontend hosting | **Live on Vercel**: https://aria-recruitment.vercel.app (project `aria-recruitment`, account `deepakwarude`) — needs a public backend to work for anyone but the owner's PC |
-| Backend hosting | **In progress**: Neon database created and migrated (schema 006, pgvector 0.8.7, region AWS us-east-2). Render service next (region Ohio) |
+| Frontend hosting | **Live on Vercel**: https://aria-recruitment.vercel.app (project `aria-recruitment`, account `deepakwarude`) |
+| Backend hosting | **Live on Render**: https://aria-backend-fwdo.onrender.com (free, Ohio) + Render Key Value `aria-redis` + Neon Postgres (us-east-2, schema 006). End-to-end verified on 29 Nov 2026 |
 
 ---
 
@@ -25,8 +25,8 @@ Chosen because it is free: Railway's free plan ($1/month of usage) is too small 
 | Piece | Host | Free-tier limits that matter | Status |
 |---|---|---|---|
 | Frontend (Next.js) | Vercel | — | Done |
-| Backend (FastAPI + agents) | Render web service, `free`, Ohio (next to the database) | 512 MB RAM, 0.1 CPU, sleeps after 15 min idle (first request wakes it, ~1 min) | Blueprint ready (`render.yaml`) |
-| Redis (queues, cooldowns) | Render Key Value, `free`, Ohio | 25 MB, not persistent (fine: only queues/caches) | In blueprint |
+| Backend (FastAPI + agents) | Render web service, `free`, Ohio (next to the database) | 512 MB RAM, 0.1 CPU, sleeps after 15 min idle (first request wakes it, ~1 min) | Done (`aria-backend`) |
+| Redis (queues, cooldowns) | Render Key Value, `free`, Ohio | 25 MB, not persistent (fine: only queues/caches) | Done (`aria-redis`) |
 | Database | Neon Postgres, free, AWS us-east-2 (pooled endpoint) | 1 GB, pgvector included, no expiry (Render's free Postgres expires after 30 days) | Done: migrated and verified |
 
 **Changes made so the backend fits the free plan** (branch `deploy/render`):
@@ -36,12 +36,14 @@ Chosen because it is free: Railway's free plan ($1/month of usage) is too small 
 - `EXTRA_CORS_ORIGINS` allows the Vercel URL.
 - Pooled Postgres endpoints (`-pooler`, PgBouncer) are detected and asyncpg statement caching is disabled for them.
 
-**Owner steps (no keys go in chat):**
+**Owner steps still open:**
 1. ~~Neon: create project and copy the connection string~~ Done. **Reset the Neon password after deployment** (it was shared in chat), then update `DATABASE_URL` in Render.
-2. Render: sign up at https://render.com (GitHub login) → **New → Blueprint** → repo `dkwarude-cell/HRAutomation`, branch `main` → paste the Neon string into `DATABASE_URL` → Apply.
-3. Tell Claude the Render service URL (e.g. `https://aria-backend-xxxx.onrender.com`) — that URL is not a secret.
+2. **Revoke the Render API key** shared in chat (Render → Account settings → API keys).
+3. Optional: add `OPENROUTER_API_KEY` (AI scoring/drafting) and `SENDGRID_API_KEY` + `FROM_EMAIL` (real email) in Render → aria-backend → Environment.
 
-**Then Claude does:** set `NEXT_PUBLIC_API_URL` on Vercel to `<render url>/api/v1`, redeploy the frontend, sign up a test account on the live site, run a smoke test, delete the test data.
+Done by Claude: services created, `NEXT_PUBLIC_API_URL` set on Vercel (production), frontend redeployed, live sign-up → role → CSV import → match → shortlist verified, test data deleted (database is empty).
+
+**Gotcha:** setting a Vercel env var by piping from PowerShell adds an invisible BOM, which broke every API call (requests went to `vercel.app/%EF%BB%BFhttps://…`). Set env vars with bash `printf '%s' value | vercel env add …`. The frontend now also strips a BOM/whitespace from `NEXT_PUBLIC_API_URL` (`frontend/src/lib/api.ts`). `NEXT_PUBLIC_*` values are baked in at build time: redeploy after changing them.
 
 Known free-tier behaviour: the backend sleeps when idle, so scheduled jobs (Scout every 6 h, Predictor daily, weekly digest) only run while it is awake. "Match now" and the forecast button work on demand.
 
@@ -88,3 +90,4 @@ Next.js 14 frontend → FastAPI backend → PostgreSQL 16 + pgvector and Redis. 
 | 28 Nov 2026 | Health check found 8 issues; all fixed on separate branches; test suite rebuilt on real Postgres |
 | 29 Nov 2026 | Real-data overhaul, account isolation, add-candidates, outreach tracking, honest forecasts, UI redesign with light/dark themes; released to `main` |
 | 29 Nov 2026 | Frontend deployed to Vercel; backend slimmed (fastembed) and Render + Neon blueprint prepared |
+| 29 Nov 2026 | Backend live on Render + Neon; Vercel site fixed (BOM in API URL) and verified end to end |
