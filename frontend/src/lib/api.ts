@@ -1,8 +1,16 @@
 import axios from 'axios'
 
-const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1',
-})
+/** Backend base URL. Cleaned defensively: an invisible byte-order mark or stray whitespace in the
+ * build-time setting would otherwise turn every request into a relative URL on the frontend host. */
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1')
+  .replace(/^[\uFEFF\s]+|[\s/]+$/g, '')
+
+/** WebSocket URL for a backend path (http -> ws, https -> wss). */
+export function wsUrl(path: string): string {
+  return API_URL.replace(/^http/, 'ws') + path
+}
+
+const api = axios.create({ baseURL: API_URL })
 
 api.interceptors.request.use((config) => {
   if (typeof window !== 'undefined') {
