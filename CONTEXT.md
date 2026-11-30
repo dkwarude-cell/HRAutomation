@@ -70,7 +70,7 @@ Known free-tier behaviour: the backend sleeps when idle, so scheduled jobs (Scou
 | Local secrets | `.env` (git-ignored): `JWT_SECRET`, `EXTRA_CORS_ORIGINS`, optional API keys |
 | Local-only compose override | `docker-compose.override.yml` (git-ignored): maps Postgres to port 5433 because the PC already runs Postgres on 5432 |
 | Reports | `C:\D\HRAUTOMATION\reports\` — `ARIA_Health_Check_2026-11-29.pdf`, `ARIA_Test_Plan.pdf` |
-| ARIA skill (Agensi product) | Source `C:\D\HRAUTOMATION\aria-skill\aria-recruiting-pipeline\` (v1.1.0, one self-contained script), package `C:\D\HRAUTOMATION\dist\aria-recruiting-pipeline-1.1.0.zip`, listing text `dist\AGENSI_LISTING.md`, logo `dist\aria-logo-512.png` (kept out of the public repo) |
+| ARIA skill (Agensi product) | Source `C:\D\HRAUTOMATION\aria-skill\aria-recruiting-pipeline\` (v1.1.1, one self-contained script), package `C:\D\HRAUTOMATION\dist\aria-recruiting-pipeline-1.1.1.zip`, listing text `dist\AGENSI_LISTING.md` + `dist\DEMO_FRONTEND.md`, logo `dist\aria-logo-512.png`, demo video `dist\aria-demo.mp4` (kept out of the public repo) |
 | Figma design export | `C:\D\HRAUTOMATION\Design ARIA Dashboard Screen\` |
 | Vercel project | `aria-recruitment` (frontend folder is linked via `frontend/.vercel`, git-ignored) |
 | Render blueprint | `render.yaml` (repo root) |
